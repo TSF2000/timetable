@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "pnpm --parallel --filter @timetable/api --filter @timetable/web dev",
     "build": "pnpm --filter @timetable/web build",
+    "serve:web": "pnpm --filter @timetable/web build && node apps/web/scripts/serve-dist.mjs",
     "typecheck": "pnpm -r typecheck",
     "db:migrate": "pnpm --filter @timetable/api prisma:migrate",
     "db:generate": "pnpm --filter @timetable/api prisma:generate",
