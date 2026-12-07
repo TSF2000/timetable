@@ -29,6 +29,18 @@ export function toSafeUser(user: User): SafeUser {
   return safe;
 }
 
+export function serializeUser(user: SafeUser) {
+  return {
+    id: Number(user.id),
+    username: user.username,
+    email: user.email,
+    displayName: user.displayName,
+    role: user.role,
+    timezone: user.timezone,
+    defaultReminderMinutes: user.defaultReminderMinutes,
+  };
+}
+
 export function getUser(request: FastifyRequest): SafeUser {
   if (!request.user) throw new AppError(401, 'UNAUTHORIZED', '请先登录');
   return request.user;

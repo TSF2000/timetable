@@ -12,8 +12,6 @@ const schema = z.object({
     .transform((v) => v === 'true'),
   SESSION_SECRET: z.string().min(16),
   SESSION_TTL_DAYS: z.coerce.number().int().positive().default(30),
-  REGISTRATION_MODE: z.enum(['open', 'invite', 'closed']).default('open'),
-  REGISTRATION_INVITE_CODE: z.string().optional().default(''),
   VAPID_PUBLIC_KEY: z.string().optional().default(''),
   VAPID_PRIVATE_KEY: z.string().optional().default(''),
   VAPID_SUBJECT: z.string().optional().default('mailto:teacher@example.com'),

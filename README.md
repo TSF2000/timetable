@@ -42,7 +42,7 @@ pnpm dev
 ```
 
 默认地址：Web `http://localhost:5173`，API `http://localhost:3000`。
-种子账号：`teacher@example.com` / `password123`。
+种子账号：`teacher` / `password123`（邮箱 `teacher@example.com`）。
 
 ### 本地 MySQL
 
