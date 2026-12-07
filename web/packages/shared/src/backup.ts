@@ -5,19 +5,28 @@ import { CLASS_KINDS, LESSON_FORMATS, LESSON_KINDS, PAYMENT_KINDS, STAGES, SUBJE
 
 const isoDateTime = z.string().datetime({ offset: true });
 
+export const studentPriceBackupSchema = z.object({
+  subject: z.enum(SUBJECTS),
+  format: z.enum(LESSON_FORMATS).nullish(),
+  classKind: z.enum(CLASS_KINDS).nullish(),
+  price: z.number().min(0),
+});
+
 export const studentBackupSchema = z.object({
   id: z.string().uuid(),
   name: z.string().max(50),
   stage: z.enum(STAGES),
   note: z.string().max(500).default(''),
-  pricePerLesson: z.number().min(0),
+  pricePerHour: z.number().min(0),
   paymentMethod: z.string().max(20).default(''),
   createdAt: isoDateTime,
+  prices: z.array(studentPriceBackupSchema).default([]),
 });
 
 export const participantBackupSchema = z.object({
   studentID: z.string().uuid(),
   order: z.number().int().min(0),
+  price: z.number().min(0).default(0),
   consumedPaymentID: z.string().uuid().nullish(),
 });
 
@@ -42,6 +51,10 @@ export const paymentBackupSchema = z.object({
   id: z.string().uuid(),
   studentID: z.string().uuid(),
   kind: z.enum(PAYMENT_KINDS),
+  subject: z.enum(SUBJECTS).default('vocabulary'),
+  format: z.enum(LESSON_FORMATS).default('offline'),
+  classKind: z.enum(CLASS_KINDS).default('oneOnOne'),
+  unitPrice: z.number().min(0).optional(),
   amount: z.number().min(0),
   lessonCount: z.number().int().min(0),
   remainingLessons: z.number().int().min(0),
@@ -102,6 +115,7 @@ export const backupFileSchema = z
     }
   });
 
+export type StudentPriceBackup = z.infer<typeof studentPriceBackupSchema>;
 export type StudentBackup = z.infer<typeof studentBackupSchema>;
 export type ParticipantBackup = z.infer<typeof participantBackupSchema>;
 export type LessonBackup = z.infer<typeof lessonBackupSchema>;

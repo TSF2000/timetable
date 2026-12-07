@@ -60,7 +60,8 @@ enum ReminderStatus {
 
 model User {
   id                     BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
-  email                  String   @unique @db.VarChar(255)
+  username               String   @unique @db.VarChar(32)
+  email                  String?  @unique @db.VarChar(255)
   passwordHash           String   @map("password_hash") @db.VarChar(255)
   displayName            String   @default("") @map("display_name") @db.VarChar(64)
   role                   UserRole @default(teacher)
@@ -104,17 +105,36 @@ model Student {
   name           String   @db.VarChar(50)
   stage          Stage    @default(junior1)
   note           String   @default("") @db.VarChar(500)
-  pricePerLesson Decimal  @default(0) @map("price_per_lesson") @db.Decimal(10, 2)
+  pricePerHour   Decimal  @default(0) @map("price_per_hour") @db.Decimal(10, 2)
   paymentMethod  String   @default("微信") @map("payment_method") @db.VarChar(20)
+  /** 课程块风格 0–11；null 表示老数据，前端按学生 ID 稳定哈希取色，不写库 */
+  style          Int?     @db.UnsignedTinyInt
   createdAt      DateTime @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.DateTime(3)
 
   user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   payments        Payment[]
   lessonStudents  LessonStudent[]
+  prices          StudentPrice[]
 
   @@index([userId, name])
   @@map("students")
+}
+
+model StudentPrice {
+  id        String       @id @default(uuid()) @db.Char(36)
+  studentId String       @map("student_id") @db.Char(36)
+  subject   Subject
+  format    LessonFormat?
+  classKind ClassKind?   @map("class_kind")
+  price     Decimal      @db.Decimal(10, 2)
+  createdAt DateTime     @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt DateTime     @default(now()) @updatedAt @map("updated_at") @db.DateTime(3)
+
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([studentId, subject])
+  @@map("student_prices")
 }
 
 model Payment {
@@ -122,6 +142,10 @@ model Payment {
   userId           BigInt      @map("user_id") @db.UnsignedBigInt
   studentId        String      @map("student_id") @db.Char(36)
   kind             PaymentKind
+  subject          Subject
+  format           LessonFormat
+  classKind        ClassKind   @map("class_kind")
+  unitPrice        Decimal     @map("unit_price") @db.Decimal(10, 2)
   amount           Decimal     @db.Decimal(10, 2)
   lessonCount      Int         @default(0) @map("lesson_count") @db.UnsignedInt
   remainingLessons Int         @default(0) @map("remaining_lessons") @db.UnsignedInt
@@ -137,6 +161,7 @@ model Payment {
 
   @@index([userId, paidAt])
   @@index([studentId, paidAt])
+  @@index([studentId, kind, subject, format, classKind, paidAt])
   @@map("payments")
 }
 
@@ -188,6 +213,7 @@ model LessonStudent {
   lessonId          String  @map("lesson_id") @db.Char(36)
   studentId         String  @map("student_id") @db.Char(36)
   order             Int     @default(0) @db.UnsignedInt
+  price             Decimal @default(0) @db.Decimal(10, 2)
   consumedPaymentId String? @map("consumed_payment_id") @db.Char(36)
 
   lesson          Lesson  @relation(fields: [lessonId], references: [id], onDelete: Cascade)
