@@ -1,6 +1,6 @@
 import { formatLocalDate, formatLocalTime } from '@timetable/shared';
+import type { ClassKind, LessonFormat, LessonKind, Payment, Student, StudentPrice, Subject } from '@prisma/client';
 import type { LessonWithStudents } from './services/lessonService.js';
-import type { Payment, Student } from '@prisma/client';
 
 export function serializeLesson(lesson: LessonWithStudents, tz: string) {
   const names = lesson.students.map((s) => s.student.name).filter(Boolean);
@@ -33,28 +33,41 @@ export function serializeLesson(lesson: LessonWithStudents, tz: string) {
       id: row.studentId,
       name: row.student.name,
       stage: row.student.stage,
-      pricePerLesson: Number(row.student.pricePerLesson),
+      style: row.student.style,
+      price: Number(row.price),
       order: row.order,
       consumedPaymentId: row.consumedPaymentId,
     })),
   };
 }
 
-export function serializeStudent(student: Student, stats: StudentStats) {
+export function serializeStudentPrice(price: StudentPrice) {
+  return {
+    subject: price.subject,
+    format: price.format,
+    classKind: price.classKind,
+    price: Number(price.price),
+  };
+}
+
+export function serializeStudent(student: Student, stats: StudentStats, prices: StudentPrice[] = []) {
   return {
     id: student.id,
     name: student.name,
     stage: student.stage,
     note: student.note,
-    pricePerLesson: Number(student.pricePerLesson),
+    pricePerHour: Number(student.pricePerHour),
     paymentMethod: student.paymentMethod,
+    style: student.style,
     createdAt: student.createdAt.toISOString(),
+    prices: prices.map(serializeStudentPrice),
     remainingLessons: stats.remainingLessons,
     completedCount: stats.completedCount,
     billableCount: stats.billableCount,
     totalReceived: stats.totalReceived,
     totalDue: stats.totalDue,
     outstanding: stats.outstanding,
+    types: stats.types,
   };
 }
 
@@ -63,6 +76,10 @@ export function serializePayment(payment: Payment) {
     id: payment.id,
     studentId: payment.studentId,
     kind: payment.kind,
+    subject: payment.subject,
+    format: payment.format,
+    classKind: payment.classKind,
+    unitPrice: Number(payment.unitPrice),
     amount: Number(payment.amount),
     lessonCount: payment.lessonCount,
     remainingLessons: payment.remainingLessons,
@@ -73,6 +90,21 @@ export function serializePayment(payment: Payment) {
   };
 }
 
+export interface CourseTypeAggregate {
+  subject: Subject;
+  format: LessonFormat;
+  classKind: ClassKind;
+  remainingLessons: number;
+  completedCount: number;
+  billableCount: number;
+  totalDue: number;
+  totalReceived: number;
+}
+
+export interface CourseTypeStats extends CourseTypeAggregate {
+  outstanding: number;
+}
+
 export interface StudentStats {
   remainingLessons: number;
   completedCount: number;
@@ -80,23 +112,38 @@ export interface StudentStats {
   totalReceived: number;
   totalDue: number;
   outstanding: number;
+  types: CourseTypeStats[];
 }
 
-export function computeStats(pricePerLesson: number, raw: {
-  remaining: number | null;
-  completed: number;
-  billable: number;
-  received: number | null;
-}): StudentStats {
-  const remainingLessons = raw.remaining ?? 0;
-  const totalReceived = raw.received ?? 0;
-  const totalDue = raw.billable * pricePerLesson;
-  return {
-    remainingLessons,
-    completedCount: raw.completed,
-    billableCount: raw.billable,
-    totalReceived,
-    totalDue,
-    outstanding: Math.max(0, Math.round((totalDue - totalReceived) * 100) / 100),
-  };
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+export function computeStats(aggregates: CourseTypeAggregate[]): StudentStats {
+  const types = aggregates.map((row) => ({
+    ...row,
+    outstanding: round2(Math.max(0, row.totalDue - row.totalReceived)),
+  }));
+
+  const totals = types.reduce(
+    (acc, row) => {
+      acc.remainingLessons += row.remainingLessons;
+      acc.completedCount += row.completedCount;
+      acc.billableCount += row.billableCount;
+      acc.totalDue = round2(acc.totalDue + row.totalDue);
+      acc.totalReceived = round2(acc.totalReceived + row.totalReceived);
+      acc.outstanding = round2(acc.outstanding + row.outstanding);
+      return acc;
+    },
+    {
+      remainingLessons: 0,
+      completedCount: 0,
+      billableCount: 0,
+      totalDue: 0,
+      totalReceived: 0,
+      outstanding: 0,
+    },
+  );
+
+  return { ...totals, types };
 }

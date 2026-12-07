@@ -1,6 +1,12 @@
 import { DateTime } from 'luxon';
-import type { Prisma } from '@prisma/client';
-import type { LessonCreateInput, LessonUpdateInput } from '@timetable/shared';
+import type { ClassKind, LessonFormat, Prisma, Subject } from '@prisma/client';
+import {
+  SUBJECT_LABELS,
+  resolveUnitPrice,
+  type LessonCreateInput,
+  type LessonUpdateInput,
+  type PriceRule,
+} from '@timetable/shared';
 import { prisma, type Tx } from '../db.js';
 import { AppError, notFound } from '../errors.js';
 
@@ -27,6 +33,47 @@ function localDateTime(dateISO: string, time: string, tz: string): Date {
   return dt.toUTC().toJSDate();
 }
 
+type Interval = { startAt: Date; endAt: Date };
+
+/** 同一账号内，课程时间不允许与已有课程重叠 */
+async function assertNoOverlap(
+  tx: Tx,
+  userId: bigint,
+  tz: string,
+  intervals: Interval[],
+  options: { excludeLessonIds?: string[]; excludeSeriesId?: string } = {},
+): Promise<void> {
+  if (intervals.length === 0) return;
+  const conflict = await tx.lesson.findFirst({
+    where: {
+      userId,
+      id: options.excludeLessonIds?.length ? { notIn: options.excludeLessonIds } : undefined,
+      AND: [
+        {
+          OR: intervals.map((interval) => ({
+            startAt: { lt: interval.endAt },
+            endAt: { gt: interval.startAt },
+          })),
+        },
+        ...(options.excludeSeriesId
+          ? [{ OR: [{ seriesId: null }, { seriesId: { not: options.excludeSeriesId } }] }]
+          : []),
+      ],
+    },
+    orderBy: { startAt: 'asc' },
+  });
+  if (conflict) {
+    const date = localDateOf(conflict.startAt, tz);
+    const start = localTimeOf(conflict.startAt, tz);
+    const end = localTimeOf(conflict.endAt, tz);
+    throw new AppError(
+      422,
+      'LESSON_OVERLAP',
+      `与已有课程时间重叠：${date} ${start}-${end}（${SUBJECT_LABELS[conflict.subject]}），请调整时间后再保存`,
+    );
+  }
+}
+
 function dateOnly(dateISO: string): Date {
   return new Date(`${dateISO}T00:00:00.000Z`);
 }
@@ -37,12 +84,74 @@ async function lockLesson(tx: Tx, userId: bigint, lessonId: string): Promise<voi
   if (rows.length === 0) throw notFound('课程不存在');
 }
 
-/** 从最早收款、且有剩余课时的套餐中扣 1 节，返回套餐 ID */
-async function consumeOne(tx: Tx, userId: bigint, studentId: string): Promise<string | null> {
+type CourseType = { subject: Subject; format: LessonFormat; classKind: ClassKind };
+
+interface PricingEntry {
+  defaultPrice: number;
+  rules: PriceRule[];
+}
+
+type PricingMap = Map<string, PricingEntry>;
+
+/** 校验学生归属，并加载默认时薪与例外价目表 */
+async function loadStudentPricing(
+  tx: Tx,
+  userId: bigint,
+  studentIds: string[],
+): Promise<{ ids: string[]; pricing: PricingMap }> {
+  const ids = [...new Set(studentIds)];
+  const students = await tx.student.findMany({
+    where: { userId, id: { in: ids } },
+    select: { id: true, pricePerHour: true },
+  });
+  if (students.length !== ids.length) {
+    throw new AppError(422, 'VALIDATION_ERROR', '存在不属于当前账号的学生');
+  }
+
+  const pricing: PricingMap = new Map(
+    students.map((student) => [
+      student.id,
+      { defaultPrice: Number(student.pricePerHour), rules: [] },
+    ]),
+  );
+
+  if (ids.length > 0) {
+    const rows = await tx.studentPrice.findMany({ where: { studentId: { in: ids } } });
+    for (const row of rows) {
+      pricing.get(row.studentId)?.rules.push({
+        subject: row.subject,
+        format: row.format,
+        classKind: row.classKind,
+        price: Number(row.price),
+      });
+    }
+  }
+
+  return { ids, pricing };
+}
+
+function priceFor(pricing: PricingMap, studentId: string, type: CourseType): number {
+  const entry = pricing.get(studentId);
+  if (!entry) return 0;
+  return resolveUnitPrice(entry.defaultPrice, entry.rules, type.subject, type.format, type.classKind);
+}
+
+function lessonType(lesson: LessonWithStudents): CourseType {
+  return { subject: lesson.subject, format: lesson.format, classKind: lesson.classKind };
+}
+
+/** 从同课程类型、收款时间最早且有剩余课时的套餐中扣 1 节，返回套餐 ID */
+async function consumeOne(
+  tx: Tx,
+  userId: bigint,
+  studentId: string,
+  type: CourseType,
+): Promise<string | null> {
   const rows = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT id FROM payments
     WHERE user_id = ${userId} AND student_id = ${studentId}
       AND kind = 'package' AND remaining_lessons > 0
+      AND subject = ${type.subject} AND format = ${type.format} AND class_kind = ${type.classKind}
     ORDER BY paid_at ASC, id ASC
     LIMIT 1 FOR UPDATE`;
   const paymentId = rows[0]?.id;
@@ -93,9 +202,10 @@ async function setCompletedState(
 
   if (completed) {
     if (lesson.kind === 'regular') {
+      const type = lessonType(lesson);
       for (const participant of lesson.students) {
         if (participant.consumedPaymentId) continue;
-        const paymentId = await consumeOne(tx, userId, participant.studentId);
+        const paymentId = await consumeOne(tx, userId, participant.studentId, type);
         if (paymentId) {
           await tx.lessonStudent.update({
             where: { lessonId_studentId: { lessonId: lesson.id, studentId: participant.studentId } },
@@ -119,23 +229,15 @@ async function setCompletedState(
   }
 }
 
-async function ensureStudentsBelong(tx: Tx, userId: bigint, studentIds: string[]) {
-  const unique = [...new Set(studentIds)];
-  const count = await tx.student.count({ where: { userId, id: { in: unique } } });
-  if (count !== unique.length) {
-    throw new AppError(422, 'VALIDATION_ERROR', '存在不属于当前账号的学生');
-  }
-  return unique;
-}
-
 async function syncParticipants(
   tx: Tx,
   userId: bigint,
-  lessonId: string,
+  lesson: LessonWithStudents,
   studentIds: string[],
-  isCompleted: boolean,
-  kind: LessonKindValue,
+  pricing: PricingMap,
 ): Promise<void> {
+  const lessonId = lesson.id;
+  const type = lessonType(lesson);
   const existing = await tx.lessonStudent.findMany({ where: { lessonId } });
   const existingMap = new Map(existing.map((row) => [row.studentId, row]));
   const newSet = new Set(studentIds);
@@ -160,11 +262,39 @@ async function syncParticipants(
       continue;
     }
     let consumedPaymentId: string | null = null;
-    if (isCompleted && kind === 'regular') {
-      consumedPaymentId = await consumeOne(tx, userId, studentId);
+    if (lesson.isCompleted && lesson.kind === 'regular') {
+      consumedPaymentId = await consumeOne(tx, userId, studentId, type);
     }
     await tx.lessonStudent.create({
-      data: { lessonId, studentId, order: index, consumedPaymentId },
+      data: {
+        lessonId,
+        studentId,
+        order: index,
+        price: priceFor(pricing, studentId, type),
+        consumedPaymentId,
+      },
+    });
+  }
+}
+
+/** 未上课程修改科目/形式/班型后，按新类型重新快照时薪 */
+async function resnapshotPrices(
+  tx: Tx,
+  userId: bigint,
+  lessonId: string,
+  type: CourseType,
+): Promise<void> {
+  const rows = await tx.lessonStudent.findMany({ where: { lessonId }, select: { studentId: true } });
+  if (rows.length === 0) return;
+  const { pricing } = await loadStudentPricing(
+    tx,
+    userId,
+    rows.map((row) => row.studentId),
+  );
+  for (const row of rows) {
+    await tx.lessonStudent.update({
+      where: { lessonId_studentId: { lessonId, studentId: row.studentId } },
+      data: { price: priceFor(pricing, row.studentId, type) },
     });
   }
 }
@@ -182,10 +312,11 @@ async function reconcileKindChange(
     return;
   }
   if (lesson.kind !== 'regular' && newKind === 'regular') {
+    const type = lessonType(lesson);
     const rows = await tx.lessonStudent.findMany({ where: { lessonId: lesson.id } });
     for (const row of rows) {
       if (row.consumedPaymentId) continue;
-      const paymentId = await consumeOne(tx, userId, row.studentId);
+      const paymentId = await consumeOne(tx, userId, row.studentId, type);
       if (paymentId) {
         await tx.lessonStudent.update({
           where: { lessonId_studentId: { lessonId: lesson.id, studentId: row.studentId } },
@@ -202,7 +333,9 @@ export async function createLessons(
   input: LessonCreateInput,
 ): Promise<{ ids: string[]; seriesId: string | null }> {
   return prismaTransaction(async (tx) => {
-    const studentIds = await ensureStudentsBelong(tx, userId, input.students);
+    const { ids: studentIds, pricing } = await loadStudentPricing(tx, userId, input.students);
+    const type: CourseType = { subject: input.subject, format: input.format, classKind: input.classKind };
+    const snapshot = (studentId: string) => priceFor(pricing, studentId, type);
     const isRepeat = !!input.repeat?.enabled;
 
     if (isRepeat) {
@@ -219,6 +352,13 @@ export async function createLessons(
       if (dates.length === 0) throw new AppError(422, 'VALIDATION_ERROR', '重复日期为空');
       if (dates.length > 120) throw new AppError(422, 'REPEAT_TOO_LONG', '单次最多生成 120 节课');
 
+      const scheduled = dates.map((dateISO) => ({
+        dateISO,
+        startAt: localDateTime(dateISO, input.startTime, tz),
+        endAt: localDateTime(dateISO, input.endTime, tz),
+      }));
+      await assertNoOverlap(tx, userId, tz, scheduled);
+
       const series = await tx.lessonSeries.create({
         data: {
           userId,
@@ -228,7 +368,7 @@ export async function createLessons(
       });
 
       const ids: string[] = [];
-      for (const dateISO of dates) {
+      for (const { dateISO, startAt, endAt } of scheduled) {
         const lesson = await tx.lesson.create({
           data: {
             userId,
@@ -238,13 +378,17 @@ export async function createLessons(
             stage: input.stage,
             format: input.format,
             classKind: input.classKind,
-            startAt: localDateTime(dateISO, input.startTime, tz),
-            endAt: localDateTime(dateISO, input.endTime, tz),
+            startAt,
+            endAt,
             isCompleted: false,
             reminderEnabled: input.reminderEnabled ?? true,
             reminderMinutes: input.reminderMinutes ?? 15,
             students: {
-              create: studentIds.map((studentId, order) => ({ studentId, order })),
+              create: studentIds.map((studentId, order) => ({
+                studentId,
+                order,
+                price: snapshot(studentId),
+              })),
             },
           },
         });
@@ -254,6 +398,10 @@ export async function createLessons(
       return { ids, seriesId: series.id };
     }
 
+    const startAt = localDateTime(input.date, input.startTime, tz);
+    const endAt = localDateTime(input.date, input.endTime, tz);
+    await assertNoOverlap(tx, userId, tz, [{ startAt, endAt }]);
+
     const lesson = await tx.lesson.create({
       data: {
         userId,
@@ -262,13 +410,17 @@ export async function createLessons(
         stage: input.stage,
         format: input.format,
         classKind: input.classKind,
-        startAt: localDateTime(input.date, input.startTime, tz),
-        endAt: localDateTime(input.date, input.endTime, tz),
+        startAt,
+        endAt,
         isCompleted: false,
         reminderEnabled: input.reminderEnabled ?? true,
         reminderMinutes: input.reminderMinutes ?? 15,
         students: {
-          create: studentIds.map((studentId, order) => ({ studentId, order })),
+          create: studentIds.map((studentId, order) => ({
+            studentId,
+            order,
+            price: snapshot(studentId),
+          })),
         },
       },
       include: lessonInclude,
@@ -301,14 +453,28 @@ export async function updateLesson(
       return;
     }
 
+    const nextSubject = input.subject ?? lesson.subject;
+    const nextFormat = input.format ?? lesson.format;
+    const nextClassKind = input.classKind ?? lesson.classKind;
+    const typeChanged =
+      nextSubject !== lesson.subject || nextFormat !== lesson.format || nextClassKind !== lesson.classKind;
+
+    // 已上课程锁定课程类型；同一请求里显式撤销“已上”时允许修改
+    if (lesson.isCompleted && typeChanged && input.isCompleted !== false) {
+      throw new AppError(422, 'LESSON_TYPE_LOCKED', '已上课程不能修改科目/形式/班型，请先撤销「已上」');
+    }
+
     if (input.students) {
-      const studentIds = await ensureStudentsBelong(tx, userId, input.students);
-      await syncParticipants(tx, userId, lesson.id, studentIds, lesson.isCompleted, lesson.kind);
+      const { ids, pricing } = await loadStudentPricing(tx, userId, input.students);
+      await syncParticipants(tx, userId, lesson, ids, pricing);
     }
 
     const dateISO = input.date ?? localDateOf(lesson.startAt, tz);
     const startTime = input.startTime ?? localTimeOf(lesson.startAt, tz);
     const endTime = input.endTime ?? localTimeOf(lesson.endAt, tz);
+    const startAt = localDateTime(dateISO, startTime, tz);
+    const endAt = localDateTime(dateISO, endTime, tz);
+    await assertNoOverlap(tx, userId, tz, [{ startAt, endAt }], { excludeLessonIds: [lesson.id] });
 
     const nextKind = input.kind ?? lesson.kind;
     if (lesson.kind !== nextKind) {
@@ -323,10 +489,18 @@ export async function updateLesson(
       classKind: input.classKind ?? undefined,
       reminderEnabled: input.reminderEnabled ?? undefined,
       reminderMinutes: input.reminderMinutes ?? undefined,
-      startAt: localDateTime(dateISO, startTime, tz),
-      endAt: localDateTime(dateISO, endTime, tz),
+      startAt,
+      endAt,
     };
     await tx.lesson.update({ where: { id: lesson.id }, data });
+
+    if (typeChanged) {
+      await resnapshotPrices(tx, userId, lesson.id, {
+        subject: nextSubject,
+        format: nextFormat,
+        classKind: nextClassKind,
+      });
+    }
 
     if (input.isCompleted !== undefined) {
       const refreshed = await tx.lesson.findUniqueOrThrow({ where: { id: lesson.id }, include: lessonInclude });
@@ -356,7 +530,37 @@ async function updateFutureSeries(
   const currentUntil = localDateOf(series.repeatUntil, tz);
   const newUntil = input.repeatUntil ?? currentUntil;
 
-  const studentIds = input.students ? await ensureStudentsBelong(tx, userId, input.students) : null;
+  const target = input.students ? await loadStudentPricing(tx, userId, input.students) : null;
+  const studentIds = target?.ids ?? null;
+  const pricing = target?.pricing;
+
+  const typeInputProvided =
+    input.subject !== undefined || input.format !== undefined || input.classKind !== undefined;
+  if (typeInputProvided) {
+    for (const lesson of all) {
+      const lessonDate = localDateOf(lesson.startAt, tz);
+      if (lessonDate < anchorDate || lessonDate > newUntil) continue;
+      const changed =
+        (input.subject ?? lesson.subject) !== lesson.subject ||
+        (input.format ?? lesson.format) !== lesson.format ||
+        (input.classKind ?? lesson.classKind) !== lesson.classKind;
+      const canUncompleteAnchor = lesson.id === anchor.id && input.isCompleted === false;
+      if (lesson.isCompleted && changed && !canUncompleteAnchor) {
+        throw new AppError(422, 'LESSON_TYPE_LOCKED', '已上课程不能修改科目/形式/班型，请先撤销「已上」');
+      }
+    }
+  }
+
+  // 先按新的时间做整段重叠校验（系列内课程一起平移，排除自身系列）
+  const intervals: Interval[] = [];
+  for (const lesson of all) {
+    const lessonDate = localDateOf(lesson.startAt, tz);
+    if (lessonDate < anchorDate || lessonDate > newUntil) continue;
+    const startTime = input.startTime ?? localTimeOf(lesson.startAt, tz);
+    const endTime = input.endTime ?? localTimeOf(lesson.endAt, tz);
+    intervals.push({ startAt: localDateTime(lessonDate, startTime, tz), endAt: localDateTime(lessonDate, endTime, tz) });
+  }
+  await assertNoOverlap(tx, userId, tz, intervals, { excludeSeriesId: series.id });
 
   for (const lesson of all) {
     const lessonDate = localDateOf(lesson.startAt, tz);
@@ -368,9 +572,15 @@ async function updateFutureSeries(
       continue;
     }
 
-    if (studentIds) {
-      await syncParticipants(tx, userId, lesson.id, studentIds, lesson.isCompleted, input.kind ?? lesson.kind);
+    if (studentIds && pricing) {
+      await syncParticipants(tx, userId, lesson, studentIds, pricing);
     }
+
+    const nextSubject = input.subject ?? lesson.subject;
+    const nextFormat = input.format ?? lesson.format;
+    const nextClassKind = input.classKind ?? lesson.classKind;
+    const typeChanged =
+      nextSubject !== lesson.subject || nextFormat !== lesson.format || nextClassKind !== lesson.classKind;
 
     const nextKind = input.kind ?? lesson.kind;
     if (lesson.kind !== nextKind) {
@@ -393,6 +603,14 @@ async function updateFutureSeries(
         endAt: localDateTime(lessonDate, endTime, tz),
       },
     });
+
+    if (typeChanged) {
+      await resnapshotPrices(tx, userId, lesson.id, {
+        subject: nextSubject,
+        format: nextFormat,
+        classKind: nextClassKind,
+      });
+    }
 
     // 已上状态只作用于当前这节课
     if (lesson.id === anchor.id && input.isCompleted !== undefined) {
@@ -419,6 +637,23 @@ async function updateFutureSeries(
     }
     const startTime = input.startTime ?? localTimeOf(template.startAt, tz);
     const endTime = input.endTime ?? localTimeOf(template.endAt, tz);
+    await assertNoOverlap(
+      tx,
+      userId,
+      tz,
+      extraDates.map((dateISO) => ({
+        startAt: localDateTime(dateISO, startTime, tz),
+        endAt: localDateTime(dateISO, endTime, tz),
+      })),
+      { excludeSeriesId: series.id },
+    );
+    const nextType: CourseType = {
+      subject: input.subject ?? template.subject,
+      format: input.format ?? template.format,
+      classKind: input.classKind ?? template.classKind,
+    };
+    const templatePricing =
+      pricing ?? (await loadStudentPricing(tx, userId, templateStudentIds)).pricing;
     for (const dateISO of extraDates) {
       const created = await tx.lesson.create({
         data: {
@@ -434,7 +669,13 @@ async function updateFutureSeries(
           isCompleted: false,
           reminderEnabled: input.reminderEnabled ?? template.reminderEnabled,
           reminderMinutes: input.reminderMinutes ?? template.reminderMinutes,
-          students: { create: templateStudentIds.map((studentId, order) => ({ studentId, order })) },
+          students: {
+            create: templateStudentIds.map((studentId, order) => ({
+              studentId,
+              order,
+              price: priceFor(templatePricing, studentId, nextType),
+            })),
+          },
         },
       });
       await syncReminderJob(tx, created.id);

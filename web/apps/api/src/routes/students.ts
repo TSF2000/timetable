@@ -1,10 +1,21 @@
 import type { FastifyInstance } from 'fastify';
-import { STAGES, studentCreateSchema, studentUpdateSchema, type Stage } from '@timetable/shared';
+import {
+  STAGES,
+  studentCreateSchema,
+  studentPricesUpdateSchema,
+  studentUpdateSchema,
+  type Stage,
+} from '@timetable/shared';
 import { prisma } from '../db.js';
 import { getUser } from '../auth.js';
 import { AppError, notFound, parseOrThrow } from '../errors.js';
-import { getStudentDetail, getStudentStats, listStudents } from '../services/studentService.js';
-import { serializeStudent } from '../serializers.js';
+import {
+  fetchStudentPrices,
+  getStudentDetail,
+  getStudentStats,
+  listStudents,
+} from '../services/studentService.js';
+import { serializeStudent, serializeStudentPrice } from '../serializers.js';
 
 export async function studentRoutes(app: FastifyInstance) {
   app.get('/api/students', { preHandler: app.requireAuth }, async (request) => {
@@ -26,12 +37,14 @@ export async function studentRoutes(app: FastifyInstance) {
         name: input.name,
         stage: input.stage,
         note: input.note ?? '',
-        pricePerLesson: input.pricePerLesson ?? 0,
+        pricePerHour: input.pricePerHour ?? 0,
         paymentMethod: input.paymentMethod ?? '微信',
+        // 未选择风格时随机分配一种并保存；老数据不受影响
+        style: input.style ?? Math.floor(Math.random() * 12),
       },
     });
-    const stats = await getStudentStats(user.id, student);
-    return reply.status(201).send({ student: serializeStudent(student, stats) });
+    const stats = await getStudentStats(user.id, student, []);
+    return reply.status(201).send({ student: serializeStudent(student, stats, []) });
   });
 
   app.get('/api/students/:id', { preHandler: app.requireAuth }, async (request) => {
@@ -52,12 +65,50 @@ export async function studentRoutes(app: FastifyInstance) {
         name: input.name,
         stage: input.stage,
         note: input.note,
-        pricePerLesson: input.pricePerLesson,
+        pricePerHour: input.pricePerHour,
         paymentMethod: input.paymentMethod,
+        // 只有显式传入时才写入课程块风格，避免编辑老数据时把 null 固定成某个值
+        style: input.style,
       },
     });
-    const stats = await getStudentStats(user.id, student);
-    return { student: serializeStudent(student, stats) };
+    const prices = await fetchStudentPrices(student.id);
+    const stats = await getStudentStats(user.id, student, prices);
+    return { student: serializeStudent(student, stats, prices) };
+  });
+
+  app.get('/api/students/:id/prices', { preHandler: app.requireAuth }, async (request) => {
+    const user = getUser(request);
+    const { id } = request.params as { id: string };
+    const student = await prisma.student.findFirst({ where: { id, userId: user.id } });
+    if (!student) throw notFound('学生不存在');
+    const prices = await fetchStudentPrices(id);
+    return { defaultPrice: Number(student.pricePerHour), prices: prices.map(serializeStudentPrice) };
+  });
+
+  app.put('/api/students/:id/prices', { preHandler: app.requireAuth }, async (request) => {
+    const user = getUser(request);
+    const { id } = request.params as { id: string };
+    const input = parseOrThrow(studentPricesUpdateSchema.safeParse(request.body));
+    const student = await prisma.student.findFirst({ where: { id, userId: user.id } });
+    if (!student) throw notFound('学生不存在');
+
+    await prisma.$transaction(async (tx) => {
+      await tx.studentPrice.deleteMany({ where: { studentId: id } });
+      if (input.prices.length > 0) {
+        await tx.studentPrice.createMany({
+          data: input.prices.map((item) => ({
+            studentId: id,
+            subject: item.subject,
+            format: item.format ?? null,
+            classKind: item.classKind ?? null,
+            price: item.price,
+          })),
+        });
+      }
+    });
+
+    const prices = await fetchStudentPrices(id);
+    return { defaultPrice: Number(student.pricePerHour), prices: prices.map(serializeStudentPrice) };
   });
 
   app.delete('/api/students/:id', { preHandler: app.requireAuth }, async (request, reply) => {

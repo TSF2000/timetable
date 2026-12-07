@@ -3,28 +3,64 @@ import { backupFileSchema, toISOSeconds } from '@timetable/shared';
 import { computeStats } from './serializers.js';
 
 describe('computeStats', () => {
-  it('只有正课计入应收，复习/试听只计入累计已上', () => {
-    const stats = computeStats(120, {
-      remaining: 8,
-      completed: 5,
-      billable: 3,
-      received: 300,
-    });
-    expect(stats.remainingLessons).toBe(8);
-    expect(stats.completedCount).toBe(5);
-    expect(stats.billableCount).toBe(3);
-    expect(stats.totalDue).toBe(360);
-    expect(stats.outstanding).toBe(60);
+  it('按课程类型分别计算欠费后汇总，只有正课计入应收', () => {
+    const stats = computeStats([
+      {
+        subject: 'vocabulary',
+        format: 'offline',
+        classKind: 'oneOnOne',
+        remainingLessons: 8,
+        completedCount: 5,
+        billableCount: 3,
+        totalDue: 360,
+        totalReceived: 300,
+      },
+      {
+        subject: 'grammar',
+        format: 'online',
+        classKind: 'group',
+        remainingLessons: 2,
+        completedCount: 2,
+        billableCount: 2,
+        totalDue: 240,
+        totalReceived: 0,
+      },
+    ]);
+    expect(stats.remainingLessons).toBe(10);
+    expect(stats.completedCount).toBe(7);
+    expect(stats.billableCount).toBe(5);
+    expect(stats.totalDue).toBe(600);
+    expect(stats.totalReceived).toBe(300);
+    expect(stats.outstanding).toBe(300);
+    expect(stats.types[0].outstanding).toBe(60);
+    expect(stats.types[1].outstanding).toBe(240);
   });
 
-  it('欠费不会为负数', () => {
-    const stats = computeStats(100, {
-      remaining: 0,
-      completed: 1,
-      billable: 1,
-      received: 500,
-    });
-    expect(stats.outstanding).toBe(0);
+  it('某类型多收款不会抵扣其他类型的欠费，且欠费不为负', () => {
+    const stats = computeStats([
+      {
+        subject: 'vocabulary',
+        format: 'offline',
+        classKind: 'oneOnOne',
+        remainingLessons: 0,
+        completedCount: 1,
+        billableCount: 1,
+        totalDue: 100,
+        totalReceived: 500,
+      },
+      {
+        subject: 'grammar',
+        format: 'offline',
+        classKind: 'oneOnOne',
+        remainingLessons: 0,
+        completedCount: 2,
+        billableCount: 2,
+        totalDue: 200,
+        totalReceived: 0,
+      },
+    ]);
+    expect(stats.types[0].outstanding).toBe(0);
+    expect(stats.outstanding).toBe(200);
   });
 });
 
@@ -38,7 +74,7 @@ describe('backup schema', () => {
         name: '张三',
         stage: 'junior1',
         note: '',
-        pricePerLesson: 120,
+        pricePerHour: 120,
         paymentMethod: '微信',
         createdAt: '2026-12-01T00:00:00Z',
       },

@@ -3,7 +3,7 @@ import { resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DateTime } from 'luxon';
 import type { BackupFile } from '@timetable/shared';
-import { toISOSeconds } from '@timetable/shared';
+import { HOURS_PER_LESSON, toISOSeconds } from '@timetable/shared';
 import { prisma } from '../db.js';
 import { env } from '../env.js';
 import { AppError } from '../errors.js';
@@ -20,8 +20,9 @@ function localDate(date: Date, tz: string): string {
 }
 
 export async function exportBackup(userId: bigint): Promise<BackupFile> {
-  const [students, payments, lessons] = await Promise.all([
+  const [students, prices, payments, lessons] = await Promise.all([
     prisma.student.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } }),
+    prisma.studentPrice.findMany({ where: { student: { userId } } }),
     prisma.payment.findMany({ where: { userId }, orderBy: { paidAt: 'asc' } }),
     prisma.lesson.findMany({
       where: { userId },
@@ -29,6 +30,13 @@ export async function exportBackup(userId: bigint): Promise<BackupFile> {
       orderBy: { startAt: 'asc' },
     }),
   ]);
+
+  const pricesByStudent = new Map<string, typeof prices>();
+  for (const price of prices) {
+    const list = pricesByStudent.get(price.studentId) ?? [];
+    list.push(price);
+    pricesByStudent.set(price.studentId, list);
+  }
 
   return {
     version: 1,
@@ -38,14 +46,24 @@ export async function exportBackup(userId: bigint): Promise<BackupFile> {
       name: student.name,
       stage: student.stage,
       note: student.note,
-      pricePerLesson: Number(student.pricePerLesson),
+      pricePerHour: Number(student.pricePerHour),
       paymentMethod: student.paymentMethod,
       createdAt: toISOSeconds(student.createdAt),
+      prices: (pricesByStudent.get(student.id) ?? []).map((price) => ({
+        subject: price.subject,
+        format: price.format,
+        classKind: price.classKind,
+        price: Number(price.price),
+      })),
     })),
     payments: payments.map((payment) => ({
       id: payment.id,
       studentID: payment.studentId,
       kind: payment.kind,
+      subject: payment.subject,
+      format: payment.format,
+      classKind: payment.classKind,
+      unitPrice: Number(payment.unitPrice),
       amount: Number(payment.amount),
       lessonCount: payment.lessonCount,
       remainingLessons: payment.remainingLessons,
@@ -69,6 +87,7 @@ export async function exportBackup(userId: bigint): Promise<BackupFile> {
       participants: lesson.students.map((row) => ({
         studentID: row.studentId,
         order: row.order,
+        price: Number(row.price),
         consumedPaymentID: row.consumedPaymentId,
       })),
     })),
@@ -116,11 +135,22 @@ export async function importBackup(
           name: student.name,
           stage: student.stage,
           note: student.note,
-          pricePerLesson: student.pricePerLesson,
+          pricePerHour: student.pricePerHour,
           paymentMethod: student.paymentMethod,
           createdAt: new Date(student.createdAt),
         },
       });
+      if (student.prices.length > 0) {
+        await tx.studentPrice.createMany({
+          data: student.prices.map((price) => ({
+            studentId: id,
+            subject: price.subject,
+            format: price.format ?? null,
+            classKind: price.classKind ?? null,
+            price: price.price,
+          })),
+        });
+      }
     }
 
     const paymentMap = new Map<string, string>();
@@ -133,6 +163,14 @@ export async function importBackup(
           userId,
           studentId: studentMap.get(payment.studentID)!,
           kind: payment.kind,
+          subject: payment.subject,
+          format: payment.format,
+          classKind: payment.classKind,
+          unitPrice:
+            payment.unitPrice ??
+            (payment.kind === 'package' && payment.lessonCount > 0
+              ? Math.round((payment.amount / (payment.lessonCount * HOURS_PER_LESSON)) * 100) / 100
+              : payment.amount),
           amount: payment.amount,
           lessonCount: payment.lessonCount,
           remainingLessons: payment.remainingLessons,
@@ -195,6 +233,7 @@ export async function importBackup(
               .map((participant, index) => ({
                 studentId: studentMap.get(participant.studentID)!,
                 order: index,
+                price: participant.price,
                 consumedPaymentId: participant.consumedPaymentID
                   ? (paymentMap.get(participant.consumedPaymentID) ?? null)
                   : null,
