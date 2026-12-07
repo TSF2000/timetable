@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, Pencil, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   LESSON_KIND_LABELS,
   PAYMENT_KIND_LABELS,
   STAGE_LABELS,
   SUBJECT_LABELS,
+  courseTypeLabel,
   formatLocalDateTime,
 } from '@timetable/shared';
 import type { StudentDetail } from '../../api/types';
@@ -24,6 +25,7 @@ export function StudentDetailPage() {
   const queryClient = useQueryClient();
   const [editOpen, setEditOpen] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
+  const [editingPaymentId, setEditingPaymentId] = useState<string | null>(null);
 
   const query = useQuery({
     queryKey: ['student', id],
@@ -61,6 +63,7 @@ export function StudentDetailPage() {
   }
 
   const { student, payments, lessons } = query.data;
+  const editingPayment = payments.find((payment) => payment.id === editingPaymentId) ?? null;
 
   return (
     <div className="flex flex-col gap-3">
@@ -71,7 +74,8 @@ export function StudentDetailPage() {
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-lg font-semibold text-slate-900">{student.name}</h1>
           <p className="text-xs text-slate-500">
-            {STAGE_LABELS[student.stage]} · 单价 ¥{student.pricePerLesson}/节 · 默认 {student.paymentMethod || '未设置'}
+            {STAGE_LABELS[student.stage]} · 默认时薪 ¥{student.pricePerHour}/小时 · 例外价 {student.prices.length} 条 ·
+            默认 {student.paymentMethod || '未设置'}
           </p>
         </div>
         <Button variant="secondary" size="sm" onClick={() => setEditOpen(true)}>
@@ -96,9 +100,65 @@ export function StudentDetailPage() {
       </div>
 
       <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="border-b border-slate-100 px-3 py-2">
+          <h2 className="text-sm font-semibold text-slate-900">按课程类型</h2>
+          <p className="text-[11px] text-slate-400">各类型独立核算：欠费 = 已上锁价合计 − 该类型收款合计（最小 0）</p>
+        </div>
+        {student.types.length === 0 ? (
+          <p className="px-3 py-6 text-center text-xs text-slate-400">还没有课程或收款记录</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[520px] text-left text-xs">
+              <thead className="bg-slate-50 text-slate-500">
+                <tr>
+                  <th className="px-3 py-2 font-medium">课程类型</th>
+                  <th className="px-3 py-2 text-right font-medium">剩余课时</th>
+                  <th className="px-3 py-2 text-right font-medium">已上</th>
+                  <th className="px-3 py-2 text-right font-medium">已收</th>
+                  <th className="px-3 py-2 text-right font-medium">欠费</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {student.types.map((row) => (
+                  <tr key={`${row.subject}-${row.format}-${row.classKind}`}>
+                    <td className="px-3 py-2 text-slate-800">
+                      {courseTypeLabel(row.subject, row.format, row.classKind)}
+                    </td>
+                    <td className="px-3 py-2 text-right text-slate-700">{row.remainingLessons}</td>
+                    <td className="px-3 py-2 text-right text-slate-700">
+                      {row.billableCount}
+                      {row.completedCount !== row.billableCount ? (
+                        <span className="text-slate-400"> / {row.completedCount}</span>
+                      ) : null}
+                    </td>
+                    <td className="px-3 py-2 text-right text-slate-700">¥{row.totalReceived.toFixed(2)}</td>
+                    <td
+                      className={
+                        row.outstanding > 0
+                          ? 'px-3 py-2 text-right font-semibold text-rose-600'
+                          : 'px-3 py-2 text-right text-slate-700'
+                      }
+                    >
+                      ¥{row.outstanding.toFixed(2)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2">
           <h2 className="text-sm font-semibold text-slate-900">收款流水</h2>
-          <Button size="sm" onClick={() => setPaymentOpen(true)}>
+          <Button
+            size="sm"
+            onClick={() => {
+              setEditingPaymentId(null);
+              setPaymentOpen(true);
+            }}
+          >
             <Plus size={14} /> 收款
           </Button>
         </div>
@@ -110,7 +170,7 @@ export function StudentDetailPage() {
               <li key={payment.id} className="flex items-start gap-2 px-3 py-2">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
-                    <Badge tone={payment.kind === 'package' ? 'teal' : 'slate'}>
+                    <Badge tone={payment.kind === 'package' ? 'brand' : 'slate'}>
                       {PAYMENT_KIND_LABELS[payment.kind]}
                     </Badge>
                     <span className="text-sm font-semibold text-slate-900">¥{payment.amount.toFixed(2)}</span>
@@ -120,12 +180,26 @@ export function StudentDetailPage() {
                       </span>
                     ) : null}
                   </div>
+                  <p className="mt-0.5 text-[11px] text-slate-600">
+                    {courseTypeLabel(payment.subject, payment.format, payment.classKind)} · ¥
+                    {payment.unitPrice.toFixed(2)}/小时
+                  </p>
                   <p className="mt-0.5 text-[11px] text-slate-500">
                     {formatLocalDateTime(payment.date, tz)}
                     {payment.paymentMethod ? ` · ${payment.paymentMethod}` : ''}
                     {payment.note ? ` · ${payment.note}` : ''}
                   </p>
                 </div>
+                <button
+                  className="rounded-lg p-1.5 text-slate-300 hover:bg-brand-fill hover:text-brand-ink"
+                  title="编辑收款"
+                  onClick={() => {
+                    setEditingPaymentId(payment.id);
+                    setPaymentOpen(true);
+                  }}
+                >
+                  <Pencil size={15} />
+                </button>
                 <button
                   className="rounded-lg p-1.5 text-slate-300 hover:bg-rose-50 hover:text-rose-500"
                   title="删除收款"
@@ -163,7 +237,7 @@ export function StudentDetailPage() {
                   </p>
                   <p className="truncate text-[11px] text-slate-500">{lesson.studentSummary}</p>
                 </div>
-                <Badge tone={lesson.isCompleted ? 'slate' : 'teal'}>{lesson.isCompleted ? '已上' : '待上'}</Badge>
+                <Badge tone={lesson.isCompleted ? 'slate' : 'brand'}>{lesson.isCompleted ? '已上' : '待上'}</Badge>
               </li>
             ))}
           </ul>
@@ -171,7 +245,15 @@ export function StudentDetailPage() {
       </section>
 
       <StudentForm open={editOpen} student={student} onClose={() => setEditOpen(false)} />
-      <PaymentForm open={paymentOpen} student={student} onClose={() => setPaymentOpen(false)} />
+      <PaymentForm
+        open={paymentOpen}
+        student={student}
+        payment={editingPayment}
+        onClose={() => {
+          setPaymentOpen(false);
+          setEditingPaymentId(null);
+        }}
+      />
     </div>
   );
 }

@@ -1,11 +1,31 @@
 @import "tailwindcss";
 @source "../../../packages/shared/src";
 
+@theme {
+  --font-brand-en: Arial, "Helvetica Neue", Helvetica, sans-serif;
+
+  /* 品牌强调色：图标用 ink，文字用 text，浅青填充上的文字用 deep */
+  --color-brand-ink: #0e9aa7;
+  --color-brand-text: #0b7a85;
+  --color-brand-deep: #075e66;
+  --color-brand-fill: #b2f9fe;
+  --color-brand-fill-hover: #9af6fb;
+  --color-brand-fill-active: #7ef2f9;
+  --color-brand-bright: #0deffe;
+  --color-brand-wash: #ecfeff;
+}
+
 html,
 body,
 #root {
   height: 100%;
   min-height: 100%;
+}
+
+html {
+  /* 禁用部分安卓浏览器的文字自动放大，避免日期/时间输入框被撑开 */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 body {
@@ -14,8 +34,10 @@ body {
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   font-family:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
-    sans-serif;
+    "Inter", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  /* 等宽数字：保证课表时间、金额等数字纵向对齐 */
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
 }
 
 button,
@@ -29,4 +51,19 @@ input[type="date"],
 input[type="time"],
 input[type="datetime-local"] {
   min-width: 0;
+  /* max-width 优先级高于内在最小宽度，彻底禁止溢出所在列 */
+  max-width: 100%;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+/* 手机端课表横向滚动：吸附时为固定时间轴留出空间 */
+.week-grid-scroll {
+  scroll-padding-left: 2.75rem;
+}
+
+@media (min-width: 640px) {
+  .week-grid-scroll {
+    scroll-padding-left: 0;
+  }
 }

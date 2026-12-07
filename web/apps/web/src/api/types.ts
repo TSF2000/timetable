@@ -2,11 +2,35 @@ import type { ClassKind, LessonFormat, LessonKind, PaymentKind, Stage, Subject }
 
 export interface User {
   id: number;
-  email: string;
+  username: string;
+  email: string | null;
   displayName: string;
   role: 'admin' | 'teacher';
   timezone: string;
   defaultReminderMinutes: number;
+}
+
+export interface AdminUser extends User {
+  createdAt: string;
+}
+
+export interface StudentPrice {
+  subject: Subject;
+  format: LessonFormat | null;
+  classKind: ClassKind | null;
+  price: number;
+}
+
+export interface CourseTypeStats {
+  subject: Subject;
+  format: LessonFormat;
+  classKind: ClassKind;
+  remainingLessons: number;
+  completedCount: number;
+  billableCount: number;
+  totalDue: number;
+  totalReceived: number;
+  outstanding: number;
 }
 
 export interface Student {
@@ -14,22 +38,27 @@ export interface Student {
   name: string;
   stage: Stage;
   note: string;
-  pricePerLesson: number;
+  pricePerHour: number;
   paymentMethod: string;
+  /** 课程块风格 0–11；null 为老数据，前端按 id 稳定哈希 */
+  style: number | null;
   createdAt: string;
+  prices: StudentPrice[];
   remainingLessons: number;
   completedCount: number;
   billableCount: number;
   totalReceived: number;
   totalDue: number;
   outstanding: number;
+  types: CourseTypeStats[];
 }
 
 export interface LessonStudent {
   id: string;
   name: string;
   stage: Stage;
-  pricePerLesson: number;
+  style: number | null;
+  price: number;
   order: number;
   consumedPaymentId: string | null;
 }
@@ -59,6 +88,10 @@ export interface Payment {
   id: string;
   studentId: string;
   kind: PaymentKind;
+  subject: Subject;
+  format: LessonFormat;
+  classKind: ClassKind;
+  unitPrice: number;
   amount: number;
   lessonCount: number;
   remainingLessons: number;

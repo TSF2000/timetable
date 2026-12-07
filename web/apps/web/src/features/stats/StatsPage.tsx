@@ -209,7 +209,7 @@ function Metric({ label, value, accent }: { label: string; value: number | strin
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
       <p className="text-[11px] text-slate-500">{label}</p>
-      <p className={accent ? 'mt-0.5 text-lg font-semibold text-teal-700' : 'mt-0.5 text-lg font-semibold text-slate-900'}>
+      <p className={accent ? 'mt-0.5 text-lg font-semibold text-brand-text' : 'mt-0.5 text-lg font-semibold text-slate-900'}>
         {value}
       </p>
     </div>

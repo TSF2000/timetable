@@ -1,7 +1,39 @@
-import { cleanupOutdatedCaches, precacheAndRoute } from 'workbox-precaching';
+import { cleanupOutdatedCaches, PrecacheFallbackPlugin, precacheAndRoute } from 'workbox-precaching';
+import { NavigationRoute, registerRoute } from 'workbox-routing';
+import { CacheFirst, NetworkFirst } from 'workbox-strategies';
+import { ExpirationPlugin } from 'workbox-expiration';
 
 cleanupOutdatedCaches();
 precacheAndRoute(self.__WB_MANIFEST);
+
+// 页面导航优先走网络，避免发版后仍被旧缓存带入过期的 index.html；
+// 离线或超时时回退到预缓存页面。
+registerRoute(
+  new NavigationRoute(
+    new NetworkFirst({
+      cacheName: 'app-shell',
+      networkTimeoutSeconds: 3,
+      plugins: [new PrecacheFallbackPlugin({ fallbackURL: '/index.html' })],
+    }),
+    { denylist: [/^\/api\//] },
+  ),
+);
+
+// 字体按需下载后缓存，离线时仍可命中已使用过的中文分片
+registerRoute(
+  ({ url, request }) =>
+    url.origin === self.location.origin && url.pathname.startsWith('/fonts/') && request.destination === 'font',
+  new CacheFirst({
+    cacheName: 'webfonts',
+    plugins: [
+      new ExpirationPlugin({
+        maxEntries: 120,
+        maxAgeSeconds: 365 * 24 * 60 * 60,
+        purgeOnQuotaError: true,
+      }),
+    ],
+  }),
+);
 
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();

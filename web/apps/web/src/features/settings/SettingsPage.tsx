@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bell, CalendarDays, Database, Download, RefreshCw, Smartphone, Upload } from 'lucide-react';
+import { Bell, CalendarDays, Database, Download, Home, RefreshCw, Smartphone, Upload, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, errorMessage } from '../../api/client';
 import { Button, Field, Input, Select, Spinner } from '../../components/ui';
 import { useLogout, useMe } from '../auth/useAuth';
+import { isIOS, isStandalone, promptInstall, useInstallAvailable } from './pwa';
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -25,11 +26,14 @@ export function SettingsPage() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [displayName, setDisplayName] = useState(user?.displayName ?? '');
+  const [email, setEmail] = useState(user?.email ?? '');
   const [reminderMinutes, setReminderMinutes] = useState(String(user?.defaultReminderMinutes ?? 15));
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<{ students: number; lessons: number; payments: number; snapshot: string } | null>(null);
+  const installAvailable = useInstallAvailable();
+  const [standalone, setStandalone] = useState(() => isStandalone());
 
   const saveProfile = useMutation({
     mutationFn: () =>
@@ -37,6 +41,7 @@ export function SettingsPage() {
         method: 'PATCH',
         body: JSON.stringify({
           displayName: displayName.trim(),
+          email: email.trim(),
           defaultReminderMinutes: Number(reminderMinutes) || 15,
         }),
       }),
@@ -86,8 +91,18 @@ export function SettingsPage() {
 
       <Section icon={<Smartphone size={16} />} title="账号">
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="邮箱">
-            <Input value={user.email} disabled />
+          <Field label="账号">
+            <Input value={user.username} disabled />
+          </Field>
+          <Field label="邮箱" hint="选填，用于联系与找回">
+            <Input
+              type="email"
+              autoComplete="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="name@example.com"
+              maxLength={255}
+            />
           </Field>
           <Field label="称呼">
             <Input value={displayName} onChange={(event) => setDisplayName(event.target.value)} maxLength={64} />
@@ -110,6 +125,54 @@ export function SettingsPage() {
             保存资料
           </Button>
         </div>
+      </Section>
+
+      {user.role === 'admin' ? (
+        <Section icon={<Users size={16} />} title="账号管理">
+          <p className="text-xs text-slate-500">查看账号列表、创建账号或重置账号密码。</p>
+          <div className="mt-3">
+            <Button size="sm" variant="secondary" onClick={() => navigate('/admin/users')}>
+              <Users size={14} /> 进入账号管理
+            </Button>
+          </div>
+        </Section>
+      ) : null}
+
+      <Section icon={<Home size={16} />} title="添加到桌面">
+        {standalone ? (
+          <p className="text-xs text-brand-text">已添加到主屏幕，可以从桌面图标直接打开排课。</p>
+        ) : (
+          <>
+            <p className="text-xs text-slate-500">
+              {installAvailable
+                ? '点击下面的按钮，即可像 App 一样从手机桌面打开排课。'
+                : isIOS()
+                  ? 'iPhone / iPad 需手动添加：点击浏览器底部的「分享」按钮，选择「添加到主屏幕」。'
+                  : '点击下面的按钮安装；若浏览器不支持，请通过浏览器菜单中的「安装应用 / 添加到主屏幕」完成。'}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                onClick={async () => {
+                  const outcome = await promptInstall();
+                  if (outcome === 'accepted') {
+                    setStandalone(true);
+                    toast.success('已添加到桌面');
+                  } else if (outcome === 'unavailable') {
+                    toast.info(
+                      isIOS()
+                        ? 'iOS 需手动添加：点击浏览器底部的「分享」按钮，选择「添加到主屏幕」'
+                        : '当前浏览器不支持一键添加，请通过浏览器菜单中的「安装应用 / 添加到主屏幕」完成',
+                      { duration: 8000 },
+                    );
+                  }
+                }}
+              >
+                <Smartphone size={14} /> 一键添加到桌面
+              </Button>
+            </div>
+          </>
+        )}
       </Section>
 
       <Section icon={<Bell size={16} />} title="通知提醒">
@@ -207,7 +270,7 @@ export function SettingsPage() {
           />
         </div>
         {importResult ? (
-          <div className="mt-2 rounded-xl bg-teal-50 px-3 py-2 text-xs text-teal-800">
+          <div className="mt-2 rounded-xl bg-brand-fill px-3 py-2 text-xs text-brand-deep">
             已恢复 {importResult.students} 名学生、{importResult.lessons} 节课、{importResult.payments} 条收款。
             <a className="ml-2 underline" href={`/api/backup/pre-import/${importResult.snapshot}`}>
               下载导入前快照
@@ -240,9 +303,9 @@ export function SettingsPage() {
       <div className="flex justify-center py-2">
         <Button
           variant="ghost"
-          onClick={async () => {
-            await logout();
-            navigate('/login', { replace: true });
+          onClick={() => {
+            if (!window.confirm('确定要退出登录吗？')) return;
+            void logout().then(() => navigate('/login', { replace: true }));
           }}
         >
           退出登录
@@ -256,7 +319,7 @@ function Section({ icon, title, children }: { icon: ReactNode; title: string; ch
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
       <h2 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-slate-900">
-        <span className="text-teal-600">{icon}</span>
+        <span className="text-brand-ink">{icon}</span>
         {title}
       </h2>
       {children}

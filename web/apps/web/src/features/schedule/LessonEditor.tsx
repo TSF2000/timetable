@@ -14,6 +14,9 @@ import {
   SUBJECT_LABELS,
   addDaysISO,
   deductsCredit,
+  hoursBetweenTimes,
+  resolveUnitPrice,
+  roundMoney,
   todayISO,
   type ClassKind,
   type LessonFormat,
@@ -31,7 +34,10 @@ export function LessonEditor({
   open,
   lesson,
   defaultDate,
+  defaultStartTime = '18:00',
+  defaultEndTime = '19:00',
   students,
+  weekLessons = [],
   defaultReminderMinutes,
   tz,
   onClose,
@@ -39,7 +45,10 @@ export function LessonEditor({
   open: boolean;
   lesson: Lesson | null;
   defaultDate: string;
+  defaultStartTime?: string;
+  defaultEndTime?: string;
   students: Student[];
+  weekLessons?: Lesson[];
   defaultReminderMinutes: number;
   tz: string;
   onClose: () => void;
@@ -60,7 +69,6 @@ export function LessonEditor({
   const [repeatEnabled, setRepeatEnabled] = useState(false);
   const [repeatUntil, setRepeatUntil] = useState(addDaysISO(todayISO(tz), 84));
   const [scope, setScope] = useState<'single' | 'future'>('single');
-  const [stageTouched, setStageTouched] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -80,7 +88,6 @@ export function LessonEditor({
       setRepeatEnabled(false);
       setRepeatUntil(addDaysISO(lesson.date, 84));
       setScope('single');
-      setStageTouched(true);
     } else {
       setStudentIds([]);
       setKind('regular');
@@ -89,22 +96,34 @@ export function LessonEditor({
       setFormat('offline');
       setClassKind('oneOnOne');
       setDate(defaultDate);
-      setStartTime('18:00');
-      setEndTime('19:00');
+      setStartTime(defaultStartTime);
+      setEndTime(defaultEndTime);
       setReminderEnabled(true);
       setReminderMinutes(defaultReminderMinutes);
       setIsCompleted(false);
       setRepeatEnabled(false);
       setRepeatUntil(addDaysISO(defaultDate, 84));
       setScope('single');
-      setStageTouched(false);
     }
-  }, [open, lesson, defaultDate, defaultReminderMinutes]);
+  }, [open, lesson, defaultDate, defaultStartTime, defaultEndTime, defaultReminderMinutes]);
 
   const save = useMutation({
     mutationFn: async () => {
       if (studentIds.length === 0) throw new Error('请至少选择一位学生');
       if (endTime <= startTime) throw new Error('结束时间需要晚于开始时间');
+
+      const conflict = weekLessons.find(
+        (item) =>
+          item.id !== lesson?.id &&
+          item.date === date &&
+          startTime < item.endTime &&
+          item.startTime < endTime,
+      );
+      if (conflict) {
+        throw new Error(
+          `该时间与 ${conflict.date} ${conflict.startTime}-${conflict.endTime} 的${LESSON_KIND_LABELS[conflict.kind]}重叠，请调整时间后再保存`,
+        );
+      }
 
       const body: Record<string, unknown> = {
         students: studentIds,
@@ -148,13 +167,41 @@ export function LessonEditor({
     onError: (error) => toast.error(errorMessage(error)),
   });
 
+  const typeChanged =
+    !!lesson &&
+    (subject !== lesson.subject || format !== lesson.format || classKind !== lesson.classKind);
+
+  const lessonHours = hoursBetweenTimes(startTime, endTime);
+  const pricePreview = studentIds
+    .map((studentId) => {
+      const student = students.find((item) => item.id === studentId);
+      if (!student) return null;
+      const locked = lesson?.students.find((item) => item.id === studentId)?.price;
+      const price =
+        lesson && !typeChanged && locked !== undefined
+          ? locked
+          : resolveUnitPrice(student.pricePerHour, student.prices, subject, format, classKind);
+      return {
+        id: studentId,
+        name: student.name,
+        price,
+        amount: roundMoney(price * lessonHours),
+      };
+    })
+    .filter((item): item is { id: string; name: string; price: number; amount: number } => item !== null);
+
   const toggleStudent = (student: Student) => {
-    if (classKind === 'oneOnOne') {
-      setStudentIds([student.id]);
-    } else {
-      setStudentIds((prev) => (prev.includes(student.id) ? prev.filter((id) => id !== student.id) : [...prev, student.id]));
+    const nextIds =
+      classKind === 'oneOnOne'
+        ? [student.id]
+        : studentIds.includes(student.id)
+          ? studentIds.filter((id) => id !== student.id)
+          : [...studentIds, student.id];
+    setStudentIds(nextIds);
+    if (nextIds.length > 0) {
+      const firstSelected = students.find((item) => item.id === nextIds[0]);
+      if (firstSelected) setStage(firstSelected.stage);
     }
-    if (studentIds.length === 0 && !stageTouched) setStage(student.stage);
   };
 
   return (
@@ -210,7 +257,7 @@ export function LessonEditor({
                     onClick={() => toggleStudent(student)}
                     className={cn(
                       'flex items-center justify-between rounded-lg border px-2 py-1.5 text-left text-xs transition',
-                      selected ? 'border-teal-500 bg-teal-50 text-teal-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50',
+                      selected ? 'border-brand-ink bg-brand-fill text-brand-deep' : 'border-slate-200 text-slate-600 hover:bg-slate-50',
                     )}
                   >
                     <span className="truncate font-medium">{student.name}</span>
@@ -223,7 +270,7 @@ export function LessonEditor({
           {classKind === 'oneOnOne' ? <p className="mt-1 text-[11px] text-slate-400">一对一只能选择一位学生</p> : null}
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="课次类型">
             <Segmented
               value={kind}
@@ -234,6 +281,7 @@ export function LessonEditor({
           <Field label="班型">
             <Segmented
               value={classKind}
+              disabled={isCompleted}
               onChange={(value) => {
                 setClassKind(value);
                 if (value === 'oneOnOne' && studentIds.length > 1) setStudentIds([studentIds[0]]);
@@ -245,7 +293,11 @@ export function LessonEditor({
 
         <div className="grid grid-cols-2 gap-3">
           <Field label="科目">
-            <Select value={subject} onChange={(event) => setSubject(event.target.value as Subject)}>
+            <Select
+              value={subject}
+              disabled={isCompleted}
+              onChange={(event) => setSubject(event.target.value as Subject)}
+            >
               {SUBJECTS.map((value) => (
                 <option key={value} value={value}>
                   {SUBJECT_LABELS[value]}
@@ -256,10 +308,7 @@ export function LessonEditor({
           <Field label="阶段">
             <Select
               value={stage}
-              onChange={(event) => {
-                setStageTouched(true);
-                setStage(event.target.value as Stage);
-              }}
+              onChange={(event) => setStage(event.target.value as Stage)}
             >
               {STAGES.map((value) => (
                 <option key={value} value={value}>
@@ -274,6 +323,7 @@ export function LessonEditor({
           <Field label="上课形式">
             <Segmented
               value={format}
+              disabled={isCompleted}
               onChange={setFormat}
               options={LESSON_FORMATS.map((value) => ({ value, label: FORMAT_LABELS[value] }))}
             />
@@ -292,6 +342,39 @@ export function LessonEditor({
           </Field>
         </div>
 
+        {isCompleted ? (
+          <p className="text-[11px] text-amber-600">
+            已上课程锁定科目/形式/班型，如需修改请先取消下方的“已上完”。
+          </p>
+        ) : null}
+
+        <div className="rounded-xl border border-slate-200 p-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-600">时薪快照</span>
+            <span className="text-[11px] text-slate-400">
+              按学生 × 科目 × 形式 × 班型匹配 · 本节 {lessonHours}h
+            </span>
+          </div>
+          {pricePreview.length === 0 ? (
+            <p className="mt-1 text-[11px] text-slate-400">选择学生后显示每位学生的时薪与本节金额</p>
+          ) : (
+            <ul className="mt-1 flex flex-col gap-0.5">
+              {pricePreview.map((item) => (
+                <li key={item.id} className="flex items-center justify-between text-xs">
+                  <span className="text-slate-600">{item.name}</span>
+                  <span className="text-slate-500">
+                    ¥{item.price.toFixed(2)}/小时
+                    <span className="ml-1 font-medium text-slate-900">本节 ¥{item.amount.toFixed(2)}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-1 text-[11px] text-slate-400">
+            时薪在创建课程时写入快照，之后修改价目表不会影响已有课程；未上课程改类型会重新匹配时薪。
+          </p>
+        </div>
+
         <div className="rounded-xl border border-slate-200 p-3">
           <label className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-600">课前提醒</span>
@@ -299,7 +382,7 @@ export function LessonEditor({
               type="checkbox"
               checked={reminderEnabled}
               onChange={(event) => setReminderEnabled(event.target.checked)}
-              className="h-4 w-4 accent-teal-600"
+              className="h-4 w-4 accent-brand-ink"
             />
           </label>
           {reminderEnabled ? (
@@ -327,7 +410,7 @@ export function LessonEditor({
               type="checkbox"
               checked={isCompleted}
               onChange={(event) => setIsCompleted(event.target.checked)}
-              className="h-4 w-4 accent-teal-600"
+              className="h-4 w-4 accent-brand-ink"
             />
           </label>
           <p className="mt-1 text-[11px] text-slate-400">
@@ -345,7 +428,7 @@ export function LessonEditor({
                 type="checkbox"
                 checked={repeatEnabled}
                 onChange={(event) => setRepeatEnabled(event.target.checked)}
-                className="h-4 w-4 accent-teal-600"
+                className="h-4 w-4 accent-brand-ink"
               />
             </label>
             {repeatEnabled ? (

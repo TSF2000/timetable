@@ -5,13 +5,24 @@ export function cn(...values: Array<string | false | null | undefined>): string 
   return values.filter(Boolean).join(' ');
 }
 
-type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'ghost';
+export function BrandName({ className }: { className?: string }) {
+  return (
+    <span className={cn('tracking-tight text-slate-900', className)}>
+      <span className="font-brand-en">Midocean</span>
+      <span>海中央</span>
+    </span>
+  );
+}
+
+type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'ghost' | 'soft';
 
 const buttonStyles: Record<ButtonVariant, string> = {
-  primary: 'bg-teal-600 text-white hover:bg-teal-700 active:bg-teal-800 shadow-sm',
+  primary:
+    'bg-brand-fill text-slate-900 hover:bg-brand-fill-hover active:bg-brand-fill-active disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none shadow-sm ring-1 ring-inset ring-slate-900/5',
   secondary: 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50',
   danger: 'bg-rose-600 text-white hover:bg-rose-700',
   ghost: 'text-slate-600 hover:bg-slate-100',
+  soft: 'bg-brand-fill text-brand-deep hover:bg-brand-fill-hover active:bg-brand-fill-active',
 };
 
 export function Button({
@@ -23,7 +34,8 @@ export function Button({
   return (
     <button
       className={cn(
-        'inline-flex items-center justify-center gap-1.5 rounded-xl font-medium transition disabled:cursor-not-allowed disabled:opacity-50',
+        'inline-flex items-center justify-center gap-1.5 rounded-xl font-medium transition disabled:cursor-not-allowed',
+        variant !== 'primary' && 'disabled:opacity-50',
         size === 'sm' ? 'h-8 px-3 text-sm' : 'h-10 px-4 text-sm',
         buttonStyles[variant],
         className,
@@ -37,7 +49,7 @@ export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElem
   return (
     <input
       className={cn(
-        'h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-100',
+        'h-10 w-full max-w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-brand-ink focus:ring-2 focus:ring-brand-fill',
         className,
       )}
       {...props}
@@ -49,7 +61,7 @@ export function Select({ className, children, ...props }: SelectHTMLAttributes<H
   return (
     <select
       className={cn(
-        'h-10 w-full appearance-none rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition focus:border-teal-500 focus:ring-2 focus:ring-teal-100',
+        'h-10 w-full max-w-full appearance-none rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none transition focus:border-brand-ink focus:ring-2 focus:ring-brand-fill',
         className,
       )}
       {...props}
@@ -61,7 +73,7 @@ export function Select({ className, children, ...props }: SelectHTMLAttributes<H
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <label className="flex flex-col gap-1.5">
+    <label className="flex min-w-0 flex-col gap-1.5">
       <span className="text-xs font-medium text-slate-600">{label}</span>
       {children}
       {hint ? <span className="text-xs text-slate-400">{hint}</span> : null}
@@ -106,17 +118,17 @@ export function Modal({
             <X size={18} />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">{children}</div>
+        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-4">{children}</div>
         {footer ? <div className="border-t border-slate-100 px-4 py-3">{footer}</div> : null}
       </div>
     </div>
   );
 }
 
-export function Badge({ children, tone = 'slate' }: { children: ReactNode; tone?: 'slate' | 'teal' | 'violet' | 'amber' | 'rose' }) {
+export function Badge({ children, tone = 'slate' }: { children: ReactNode; tone?: 'slate' | 'brand' | 'violet' | 'amber' | 'rose' }) {
   const tones = {
     slate: 'bg-slate-100 text-slate-600',
-    teal: 'bg-teal-100 text-teal-700',
+    brand: 'bg-brand-fill text-brand-deep',
     violet: 'bg-violet-100 text-violet-700',
     amber: 'bg-amber-100 text-amber-700',
     rose: 'bg-rose-100 text-rose-700',
@@ -137,7 +149,7 @@ export function EmptyState({ title, description, action }: { title: string; desc
 export function Spinner({ label = '加载中…' }: { label?: string }) {
   return (
     <div className="flex items-center justify-center gap-2 py-12 text-sm text-slate-500">
-      <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-teal-600" />
+      <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-brand-ink" />
       {label}
     </div>
   );
@@ -148,21 +160,24 @@ export function Segmented<T extends string>({
   options,
   onChange,
   className,
+  disabled,
 }: {
   value: T;
   options: { value: T; label: string }[];
   onChange: (value: T) => void;
   className?: string;
+  disabled?: boolean;
 }) {
   return (
-    <div className={cn('flex rounded-xl bg-slate-100 p-0.5', className)}>
+    <div className={cn('flex rounded-xl bg-slate-100 p-0.5', disabled && 'opacity-60', className)}>
       {options.map((option) => (
         <button
           key={option.value}
           type="button"
+          disabled={disabled}
           onClick={() => onChange(option.value)}
           className={cn(
-            'h-8 flex-1 rounded-lg px-2 text-xs font-medium transition',
+            'h-8 flex-1 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition disabled:cursor-not-allowed',
             value === option.value ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700',
           )}
         >
