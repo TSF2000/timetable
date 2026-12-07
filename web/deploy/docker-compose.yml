@@ -1,0 +1,91 @@
+# 生产/云上部署模板。首次使用前复制 deploy/.env.example 为 deploy/.env 并修改密码与域名。
+services:
+  db:
+    image: mysql:8.0
+    command: --default-time-zone=+00:00
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: timetable
+      MYSQL_USER: timetable
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: mysql://timetable:${MYSQL_PASSWORD}@db:3306/timetable
+      PORT: 3000
+      APP_ORIGIN: ${APP_ORIGIN}
+      COOKIE_SECURE: "true"
+      SESSION_SECRET: ${SESSION_SECRET}
+      REGISTRATION_MODE: ${REGISTRATION_MODE:-invite}
+      REGISTRATION_INVITE_CODE: ${REGISTRATION_INVITE_CODE:-}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:teacher@example.com}
+      BACKUP_DIR: /data/backups
+      WEB_DIST: ../web/dist
+      RUN_WORKER: "false"
+      TZ: Asia/Shanghai
+      LOG_LEVEL: info
+    volumes:
+      - backups:/data/backups
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    restart: unless-stopped
+    command: ["pnpm", "worker"]
+    environment:
+      DATABASE_URL: mysql://timetable:${MYSQL_PASSWORD}@db:3306/timetable
+      SESSION_SECRET: ${SESSION_SECRET}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:teacher@example.com}
+      BACKUP_DIR: /data/backups
+      TZ: Asia/Shanghai
+    volumes:
+      - backups:/data/backups
+    depends_on:
+      api:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+
+volumes:
+  db_data:
+  backups:
+  caddy_data:
+  caddy_config:

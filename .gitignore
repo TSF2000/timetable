@@ -1,0 +1,52 @@
+# 依赖
+node_modules/
+.pnpm-store/
+
+# 构建产物与缓存
+dist/
+dist-ssr/
+build/
+out/
+coverage/
+*.tsbuildinfo
+.turbo/
+.vite/
+.cache/
+
+# 环境变量（保留示例文件）
+.env
+.env.*
+!.env.example
+
+# 日志
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-error.log*
+
+# 本地数据库与运行时数据
+web/apps/api/backups/
+web/apps/api/prisma/*.db
+web/apps/api/prisma/*.db-journal
+
+# Xcode / iOS
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM
+*.dSYM.zip
+
+# macOS
+.DS_Store
+
+# 本地工具与敏感配置
+.trae/mcp.json
+.screenshots/
+
+# 根目录演示截图，不纳入版本库
+/运行截图.png

@@ -1,0 +1,23 @@
+{
+  "name": "timetable-web",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.34.9",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @timetable/api --filter @timetable/web dev",
+    "build": "pnpm --filter @timetable/web build",
+    "typecheck": "pnpm -r typecheck",
+    "db:migrate": "pnpm --filter @timetable/api prisma:migrate",
+    "db:generate": "pnpm --filter @timetable/api prisma:generate",
+    "seed": "pnpm --filter @timetable/api seed",
+    "test": "pnpm --filter @timetable/api test"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@prisma/client",
+      "@prisma/engines",
+      "esbuild",
+      "prisma"
+    ]
+  }
+}
