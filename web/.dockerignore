@@ -1,0 +1,34 @@
+# 依赖与构建产物
+node_modules
+**/node_modules
+dist
+**/dist
+*.tsbuildinfo
+.turbo
+.vite
+.cache
+
+# 本机配置与敏感文件
+.env
+**/.env
+**/.env.*
+!**/.env.example
+servers/*/env
+servers/*/start.sh
+servers/*/start.ps1
+servers/*/start.cmd
+
+# 运行时数据
+backups
+**/backups
+*.log
+
+# 版本与工具
+.git
+.gitignore
+.trae
+.screenshots
+docs
+
+# 系统
+.DS_Store

@@ -5,3 +5,12 @@ dist/
 apps/api/prisma/*.db
 apps/api/backups/
 .DS_Store
+
+# 每台服务器一份的本机配置与启动脚本（只保留 _template）
+servers/*/env
+servers/*/start.sh
+servers/*/start.ps1
+servers/*/start.cmd
+!servers/_template/start.sh
+!servers/_template/start.ps1
+!servers/_template/start.cmd

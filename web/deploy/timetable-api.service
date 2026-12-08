@@ -1,0 +1,33 @@
+# systemd 单元模板（可选，适用于 Linux）。
+#
+# 使用：
+#   sudo cp deploy/timetable-api.service /etc/systemd/system/timetable-api.service
+#   sudo vim /etc/systemd/system/timetable-api.service   # 改 User / WorkingDirectory / --server-dir
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now timetable-api
+#
+# 说明：
+#   - 首次部署请先手动执行一次 `bash servers/<name>/start.sh` 完成 init（依赖、构建、迁移、种子）。
+#   - 常驻服务使用 SKIP_INIT=1，只执行 run。
+#   - run.mjs 会在 apps/api 下启动 pnpm start，systemd 默认按 cgroup 一起停止子进程。
+
+[Unit]
+Description=Timetable API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=timetable
+Group=timetable
+WorkingDirectory=/opt/timetable/web
+Environment=NODE_ENV=production
+Environment=SKIP_INIT=1
+ExecStart=/usr/bin/node scripts/deploy/run.mjs --server-dir /opt/timetable/web/servers/production
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target
