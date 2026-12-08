@@ -55,6 +55,9 @@ export async function errorHandler(error: unknown, request: FastifyRequest, repl
   if (err.statusCode === 413) {
     return reply.status(413).send({ error: { code: 'PAYLOAD_TOO_LARGE', message: '请求内容过大' } });
   }
-  request.log.error({ err: error }, 'unhandled error');
+  request.log.error(
+    { err: error, method: request.method, path: request.url, status: 500, ip: request.ip },
+    '请求处理异常',
+  );
   return reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: '服务器内部错误' } });
 }

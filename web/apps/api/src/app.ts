@@ -1,11 +1,11 @@
 import { existsSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
-import Fastify from 'fastify';
+import Fastify, { LogController } from 'fastify';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import { env } from './env.js';
-import { logDestination } from './logger.js';
+import { logDestination, logger } from './logger.js';
 import { registerAuth } from './auth.js';
 import { AppError, errorHandler } from './errors.js';
 import { authRoutes } from './routes/auth.js';
@@ -18,9 +18,32 @@ import { backupRoutes } from './routes/backup.js';
 import { pushRoutes } from './routes/push.js';
 import { calendarRoutes } from './routes/calendar.js';
 
+const SLOW_REQUEST_MS = 1000;
+
 export async function buildApp() {
   const app = Fastify({
     logger: { level: env.LOG_LEVEL, stream: logDestination },
+    logController: new LogController({ disableRequestLogging: true }),
+    // 非法 URL 在路由前被拒绝，不触发 onResponse，这里补一条 4xx 日志（响应保持原样）
+    routerOptions: {
+      onBadUrl: (path, request, response) => {
+        logger.warn(
+          { method: request.method, path, status: 400, ip: request.socket.remoteAddress },
+          '请求异常',
+        );
+        const body = JSON.stringify({
+          error: 'Bad Request',
+          code: 'FST_ERR_BAD_URL',
+          message: `'${path}' is not a valid url component`,
+          statusCode: 400,
+        });
+        response.writeHead(400, {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body),
+        });
+        response.end(body);
+      },
+    },
     bodyLimit: 1024 * 1024,
     trustProxy: true,
   });
@@ -50,6 +73,26 @@ export async function buildApp() {
   });
 
   app.get('/api/health', async () => ({ ok: true, time: new Date().toISOString() }));
+
+  // 默认只记录 4xx、慢请求与业务事件；LOG_REQUESTS=1 时额外输出完整访问日志
+  app.addHook('onResponse', async (request, reply) => {
+    const status = reply.statusCode;
+    const method = request.method;
+    const path = request.url;
+    const ip = request.ip;
+    const ms = Math.round(reply.elapsedTime);
+    const slow = ms >= SLOW_REQUEST_MS;
+
+    if (status >= 400 && status < 500) {
+      request.log.warn({ method, path, status, ip }, '请求异常');
+    }
+    if (slow) {
+      request.log.warn({ method, path, ms }, '慢请求');
+    }
+    if (env.LOG_REQUESTS && status < 400 && !slow) {
+      request.log.info({ method, path, status, ms, ip }, '请求');
+    }
+  });
 
   await app.register(authRoutes);
   await app.register(adminRoutes);

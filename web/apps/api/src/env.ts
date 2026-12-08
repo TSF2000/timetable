@@ -26,6 +26,11 @@ const schema = z.object({
   LOG_LEVEL: z.string().default('info'),
   LOG_DIR: z.string().default('../../logs'),
   LOG_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
+  LOG_REQUESTS: z
+    .string()
+    .optional()
+    .default('0')
+    .transform((v) => v === '1' || v === 'true'),
   SEED_EMAIL: z.string().optional().default('teacher@example.com'),
   SEED_PASSWORD: z.string().optional().default('password123'),
 });

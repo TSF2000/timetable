@@ -20,9 +20,11 @@ export async function authRoutes(app: FastifyInstance) {
     const input = parseOrThrow(loginSchema.safeParse(request.body));
     const user = await prisma.user.findUnique({ where: { username: input.username } });
     if (!user || !(await verifyPassword(user.passwordHash, input.password))) {
+      request.log.warn({ user: input.username, ip: request.ip }, '登录失败');
       throw new AppError(401, 'INVALID_CREDENTIALS', '账号或密码不正确');
     }
     await createSession(request, reply, user.id);
+    request.log.info({ user: input.username, ip: request.ip }, '登录成功');
     return { user: serializeUser(toSafeUser(user)) };
   });
 
@@ -84,6 +86,7 @@ export async function authRoutes(app: FastifyInstance) {
       }),
       prisma.session.deleteMany({ where: { userId: user.id, NOT: { id: request.sessionId ?? '' } } }),
     ]);
+    request.log.info({ user: user.username, ip: request.ip }, '修改密码');
     return reply.status(204).send();
   });
 }

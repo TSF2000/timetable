@@ -8,6 +8,16 @@ export async function backupRoutes(app: FastifyInstance) {
   app.get('/api/backup/export', { preHandler: app.requireAuth }, async (request, reply) => {
     const user = getUser(request);
     const file = await exportBackup(user.id);
+    request.log.info(
+      {
+        user: user.username,
+        students: file.students.length,
+        lessons: file.lessons.length,
+        payments: file.payments.length,
+        result: 'ok',
+      },
+      '备份导出',
+    );
     const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
     reply.header('Content-Type', 'application/json; charset=utf-8');
     reply.header('Content-Disposition', `attachment; filename="timetable-backup-${stamp}.json"`);
@@ -21,6 +31,16 @@ export async function backupRoutes(app: FastifyInstance) {
       const user = getUser(request);
       const file = parseOrThrow(backupFileSchema.safeParse(request.body));
       const result = await importBackup(user.id, user.timezone, file);
+      request.log.info(
+        {
+          user: user.username,
+          students: result.students,
+          lessons: result.lessons,
+          payments: result.payments,
+          result: 'ok',
+        },
+        '备份导入',
+      );
       return reply.send({
         students: result.students,
         lessons: result.lessons,

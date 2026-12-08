@@ -5,12 +5,49 @@ import { DateTime } from 'luxon';
 import pino from 'pino';
 import { env } from './env.js';
 
-type LogKind = 'app' | 'error';
+type FileKind = 'app' | 'error';
+type SinkKind = 'stdout' | FileKind;
 
 const logRoot = isAbsolute(env.LOG_DIR) ? env.LOG_DIR : resolve(process.cwd(), env.LOG_DIR);
 const retentionDays = env.LOG_RETENTION_DAYS;
 const timeZone = env.TZ;
 const dayFormat = 'yyyy/MM/dd';
+
+const levelLabels: Record<number, string> = {
+  10: 'TRACE',
+  20: 'DEBUG',
+  30: 'INFO',
+  40: 'WARN',
+  50: 'ERROR',
+  60: 'FATAL',
+};
+const preferredKeys = [
+  'user',
+  'admin',
+  'ip',
+  'method',
+  'path',
+  'status',
+  'ms',
+  'students',
+  'lessons',
+  'payments',
+  'result',
+];
+const skippedKeys = new Set([
+  'level',
+  'time',
+  'pid',
+  'hostname',
+  'msg',
+  'err',
+  'reqId',
+  'req',
+  'res',
+  'responseTime',
+  'v',
+  'stack',
+]);
 
 function localNow(): DateTime {
   const zoned = DateTime.now().setZone(timeZone);
@@ -19,6 +56,68 @@ function localNow(): DateTime {
 
 function currentDayKey(): string {
   return localNow().toFormat(dayFormat);
+}
+
+function formatTime(value: unknown): string {
+  let dateTime: DateTime;
+  if (typeof value === 'number') {
+    dateTime = DateTime.fromMillis(value);
+  } else if (typeof value === 'string') {
+    dateTime = DateTime.fromISO(value);
+  } else {
+    dateTime = DateTime.now();
+  }
+  const zoned = dateTime.setZone(timeZone);
+  return (zoned.isValid ? zoned : DateTime.now()).toFormat('yyyy-MM-dd HH:mm:ss');
+}
+
+function formatValue(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string') return /\s/.test(value) ? JSON.stringify(value) : value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return null;
+}
+
+/** 把 pino 的 JSON 记录转成一行中文可读日志；服务监听的重复行直接丢弃。 */
+function formatRecord(chunk: Buffer | string): string {
+  const raw = chunk.toString().trim();
+  if (!raw) return '';
+  let record: Record<string, unknown>;
+  try {
+    record = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return `${raw}\n`;
+  }
+
+  const message = typeof record.msg === 'string' ? record.msg : '';
+  if (message.startsWith('Server listening at')) return '';
+
+  const level = levelLabels[Number(record.level)] ?? String(record.level ?? 'INFO');
+  const parts: string[] = [];
+
+  const error = record.err;
+  if (error && typeof error === 'object') {
+    const detail = error as { message?: unknown; code?: unknown };
+    const errorMessage = formatValue(detail.message);
+    if (errorMessage) parts.push(`err=${errorMessage.replace(/\s+/g, ' ')}`);
+    const errorCode = formatValue(detail.code);
+    if (errorCode !== null) parts.push(`code=${errorCode}`);
+  }
+
+  for (const key of preferredKeys) {
+    if (!(key in record)) continue;
+    const value = formatValue(record[key]);
+    if (value !== null) parts.push(`${key}=${value}`);
+  }
+
+  for (const [key, value] of Object.entries(record)) {
+    if (skippedKeys.has(key) || preferredKeys.includes(key)) continue;
+    const formatted = formatValue(value);
+    if (formatted !== null) parts.push(`${key}=${formatted}`);
+  }
+
+  const suffix = parts.length > 0 ? ` ${parts.join(' ')}` : '';
+  return `${formatTime(record.time)} ${level.padEnd(5)} ${message}${suffix}\n`;
 }
 
 /** 按 TZ 本地日期把日志写入 <root>/<年>/<月>/<日>/app.log 与 error.log。 */
@@ -36,12 +135,12 @@ class DailyLogFiles {
     this.scheduleNextDay();
   }
 
-  write(kind: LogKind, chunk: Buffer | string): void {
+  write(kind: FileKind, text: string): void {
     if (this.degraded) return;
     try {
       this.ensureCurrentDay();
       const stream = kind === 'app' ? this.appStream : this.errorStream;
-      stream?.write(chunk);
+      stream?.write(text);
     } catch (error) {
       this.degrade(error);
     }
@@ -190,9 +289,9 @@ class DailyLogFiles {
   }
 }
 
-class FileSink extends Writable {
+class HumanSink extends Writable {
   constructor(
-    private readonly kind: LogKind,
+    private readonly kind: SinkKind,
     private readonly files: DailyLogFiles,
   ) {
     super();
@@ -203,7 +302,11 @@ class FileSink extends Writable {
     _encoding: BufferEncoding,
     callback: (error?: Error | null) => void,
   ): void {
-    this.files.write(this.kind, chunk);
+    const line = formatRecord(chunk);
+    if (line) {
+      if (this.kind === 'stdout') process.stdout.write(line);
+      else this.files.write(this.kind, line);
+    }
     callback();
   }
 }
@@ -213,13 +316,16 @@ files.start();
 
 /**
  * pino 多路输出：控制台、app.log（全部级别）、error.log（error 及以上）。
- * 交给 Fastify 的 pino 实例使用，保证文件与控制台内容完全一致。
+ * 三个出口共用同一个格式化函数，保证控制台与文件内容完全一致。
  */
 export const logDestination = pino.multistream([
-  { level: 'trace', stream: process.stdout },
-  { level: 'trace', stream: new FileSink('app', files) },
-  { level: 'error', stream: new FileSink('error', files) },
+  { level: 'trace', stream: new HumanSink('stdout', files) },
+  { level: 'trace', stream: new HumanSink('app', files) },
+  { level: 'error', stream: new HumanSink('error', files) },
 ]);
+
+/** 供没有 request 上下文的位置（如 Fastify 的 onBadUrl）使用。 */
+export const logger = pino({ level: env.LOG_LEVEL }, logDestination);
 
 /** 进程退出前调用，确保文件流写入并关闭句柄。 */
 export async function closeLogger(): Promise<void> {

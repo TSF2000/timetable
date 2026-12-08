@@ -43,6 +43,10 @@ export async function adminRoutes(app: FastifyInstance) {
           timezone: env.TZ,
         },
       });
+      request.log.info(
+        { admin: getUser(request).username, user: user.username },
+        '创建账号',
+      );
       return reply.status(201).send({ user: serializeAdminUser(user) });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
@@ -67,6 +71,10 @@ export async function adminRoutes(app: FastifyInstance) {
         prisma.user.update({ where: { id }, data: { passwordHash: await hashPassword(input.password) } }),
         prisma.session.deleteMany({ where: { userId: id, NOT: { id: request.sessionId ?? '' } } }),
       ]);
+      request.log.info(
+        { admin: getUser(request).username, user: user.username },
+        '重置密码',
+      );
       return reply.status(204).send();
     },
   );
