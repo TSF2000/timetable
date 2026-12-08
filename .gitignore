@@ -45,7 +45,7 @@ xcuserdata/
 .DS_Store
 
 # 本地工具与敏感配置
-.trae/mcp.json
+.trae/
 .screenshots/
 
 # 根目录演示截图，不纳入版本库
