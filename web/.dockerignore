@@ -25,6 +25,8 @@ servers/*/update.cmd
 # 运行时数据
 backups
 **/backups
+logs
+**/logs
 *.log
 
 # 版本与工具

@@ -2,6 +2,8 @@ node_modules/
 dist/
 .env
 *.log
+# 应用日志（按天分目录，运行时生成）
+logs/
 apps/api/prisma/*.db
 apps/api/backups/
 .DS_Store

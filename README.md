@@ -331,13 +331,40 @@ Windows 查看端口：`Get-NetTCPConnection -LocalPort 3000`。
 
 #### 查看日志
 
+API 会把日志按天写入文件，默认目录是 `web/logs/`（`LOG_DIR` 默认 `../../logs`，相对 API 工作目录 `apps/api`）：
+
+```text
+web/logs/<年>/<月>/<日>/app.log     # 全部级别
+web/logs/<年>/<月>/<日>/error.log   # 仅 error 及以上
+```
+
+- 日期按 `TZ`（默认 `Asia/Shanghai`）的本地日期计算，跨零点自动切换到新日期目录，无需重启。
+- 控制台（stdout）与文件内容一致；文件写入失败时会降级为仅控制台输出并打印一次警告，不影响服务。
+- `LOG_RETENTION_DAYS` 默认 90，启动时与每次跨天时自动清理更早的日期目录；`LOG_DIR` 可用环境变量覆盖。
+
+快速查看错误日志：
+
 ```bash
-pm2 logs timetable-api --lines 200           # pm2
+cat logs/2026/12/08/error.log                 # Linux / macOS（在 web/ 下）
+tail -f logs/2026/12/08/app.log               # 实时跟踪
+```
+
+Windows PowerShell（日志为 UTF-8）：
+
+```powershell
+Get-Content .\logs\2026\12\08\error.log -Encoding UTF8 -Tail 100
+Get-Content .\logs\2026\12\08\app.log -Encoding UTF8 -Wait
+```
+
+pm2 / systemd 仍会另行收集 stdout：
+
+```bash
+pm2 logs timetable-api --lines 200           # pm2 另存一份在 ~/.pm2/logs/
 sudo journalctl -u timetable-api -f          # systemd 实时日志
 sudo journalctl -u timetable-api --since "1 hour ago"
 ```
 
-前台运行时日志直接输出到终端；pm2 日志文件默认在 `~/.pm2/logs/`。
+这些是进程 stdout 的副本，和上面按天分目录的文件日志相互独立；排查历史问题优先看 `logs/` 下的文件。
 
 #### 修改 env 后重启
 

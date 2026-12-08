@@ -24,6 +24,8 @@ const schema = z.object({
     .transform((v) => v !== 'false'),
   TZ: z.string().default('Asia/Shanghai'),
   LOG_LEVEL: z.string().default('info'),
+  LOG_DIR: z.string().default('../../logs'),
+  LOG_RETENTION_DAYS: z.coerce.number().int().positive().default(90),
   SEED_EMAIL: z.string().optional().default('teacher@example.com'),
   SEED_PASSWORD: z.string().optional().default('password123'),
 });

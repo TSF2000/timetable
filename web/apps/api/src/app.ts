@@ -5,6 +5,7 @@ import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import { env } from './env.js';
+import { logDestination } from './logger.js';
 import { registerAuth } from './auth.js';
 import { AppError, errorHandler } from './errors.js';
 import { authRoutes } from './routes/auth.js';
@@ -19,7 +20,7 @@ import { calendarRoutes } from './routes/calendar.js';
 
 export async function buildApp() {
   const app = Fastify({
-    logger: { level: env.LOG_LEVEL },
+    logger: { level: env.LOG_LEVEL, stream: logDestination },
     bodyLimit: 1024 * 1024,
     trustProxy: true,
   });

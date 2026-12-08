@@ -1,5 +1,6 @@
 import { env } from './env.js';
 import { buildApp } from './app.js';
+import { closeLogger } from './logger.js';
 import { startScheduler } from './scheduler.js';
 import { prisma } from './db.js';
 
@@ -20,6 +21,7 @@ async function shutdown(signal: string) {
   app.log.info(`received ${signal}, shutting down`);
   await app.close();
   await prisma.$disconnect();
+  await closeLogger();
   process.exit(0);
 }
 
