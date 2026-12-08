@@ -1,6 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { ProtectedShell } from './components/AppShell';
-import { LoginPage } from './features/auth/AuthPages';
+import { LoginPage, ChangePasswordPage } from './features/auth/AuthPages';
 import { SchedulePage } from './features/schedule/SchedulePage';
 import { StudentsPage } from './features/students/StudentsPage';
 import { StudentDetailPage } from './features/students/StudentDetailPage';
@@ -12,6 +12,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/change-password" element={<ChangePasswordPage />} />
       <Route path="/register" element={<Navigate to="/login" replace />} />
       <Route element={<ProtectedShell />}>
         <Route path="/schedule" element={<SchedulePage />} />

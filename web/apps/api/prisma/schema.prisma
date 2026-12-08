@@ -65,6 +65,7 @@ model User {
   passwordHash           String   @map("password_hash") @db.VarChar(255)
   displayName            String   @default("") @map("display_name") @db.VarChar(64)
   role                   UserRole @default(teacher)
+  mustChangePassword     Boolean  @default(false) @map("must_change_password")
   timezone               String   @default("Asia/Shanghai") @db.VarChar(64)
   defaultReminderMinutes Int      @default(15) @map("default_reminder_minutes") @db.UnsignedSmallInt
   createdAt              DateTime @default(now()) @map("created_at") @db.DateTime(3)

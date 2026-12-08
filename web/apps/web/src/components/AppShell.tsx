@@ -21,6 +21,7 @@ export function ProtectedShell() {
     );
   }
   if (me.isError || !me.data) return <Navigate to="/login" replace />;
+  if (me.data.user.mustChangePassword) return <Navigate to="/change-password" replace />;
   return <AppShell displayName={me.data.user.displayName} />;
 }
 

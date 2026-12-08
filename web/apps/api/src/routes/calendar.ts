@@ -24,6 +24,9 @@ export async function calendarRoutes(app: FastifyInstance) {
     if (!file.endsWith('.ics')) throw new AppError(404, 'NOT_FOUND', '日历订阅不存在');
     const token = file.slice(0, -4);
     const user = await resolveCalendarUser(token);
+    if (user.mustChangePassword) {
+      throw new AppError(403, 'PASSWORD_CHANGE_REQUIRED', '首次登录需要修改初始密码');
+    }
 
     const query = request.query as { includeCompleted?: string; pastDays?: string; futureDays?: string };
     const result = await buildIcs(user.id, user.timezone, {

@@ -78,7 +78,10 @@ export async function authRoutes(app: FastifyInstance) {
       throw new AppError(422, 'PASSWORD_INCORRECT', '当前密码不正确');
     }
     await prisma.$transaction([
-      prisma.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(input.newPassword) } }),
+      prisma.user.update({
+        where: { id: user.id },
+        data: { passwordHash: await hashPassword(input.newPassword), mustChangePassword: false },
+      }),
       prisma.session.deleteMany({ where: { userId: user.id, NOT: { id: request.sessionId ?? '' } } }),
     ]);
     return reply.status(204).send();

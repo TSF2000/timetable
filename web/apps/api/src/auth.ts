@@ -36,6 +36,7 @@ export function serializeUser(user: SafeUser) {
     email: user.email,
     displayName: user.displayName,
     role: user.role,
+    mustChangePassword: user.mustChangePassword,
     timezone: user.timezone,
     defaultReminderMinutes: user.defaultReminderMinutes,
   };
@@ -104,6 +105,17 @@ export function registerAuth(app: FastifyInstance) {
 
     request.user = toSafeUser(session.user);
     request.sessionId = session.id;
+
+    // 首次登录强制改密：除查看自身信息、改密、退出登录外，其余接口一律拒绝
+    if (request.user.mustChangePassword) {
+      const path = request.url.split('?')[0];
+      const allowed =
+        (request.method === 'GET' && path === '/api/auth/me') ||
+        (request.method === 'POST' && (path === '/api/auth/password' || path === '/api/auth/logout'));
+      if (!allowed) {
+        throw new AppError(403, 'PASSWORD_CHANGE_REQUIRED', '首次登录需要修改初始密码');
+      }
+    }
 
     // 每小时最多更新一次 lastUsedAt，避免每个请求都写库
     if (Date.now() - session.lastUsedAt.getTime() > 60 * 60 * 1000) {
