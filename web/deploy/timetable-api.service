@@ -7,9 +7,9 @@
 #   sudo systemctl enable --now timetable-api
 #
 # 说明：
-#   - 首次部署请先手动执行一次 `bash servers/<name>/start.sh` 完成 init（依赖、构建、迁移、种子）。
-#   - 常驻服务使用 SKIP_INIT=1，只执行 run。
-#   - run.mjs 会在 apps/api 下启动 pnpm start，systemd 默认按 cgroup 一起停止子进程。
+#   - 首次部署请先执行一次 `bash servers/<name>/update.sh` 完成发布初始化（依赖、构建、迁移、种子）。
+#   - 常驻服务使用 SKIP_INIT=1，只执行 run；日常发布后 `systemctl restart` 即可。
+#   - launch.mjs 会在 apps/api 下启动 pnpm start，systemd 默认按 cgroup 一起停止子进程。
 
 [Unit]
 Description=Timetable API
@@ -23,7 +23,7 @@ Group=timetable
 WorkingDirectory=/opt/timetable/web
 Environment=NODE_ENV=production
 Environment=SKIP_INIT=1
-ExecStart=/usr/bin/node scripts/deploy/run.mjs --server-dir /opt/timetable/web/servers/production
+ExecStart=/usr/bin/node scripts/deploy/launch.mjs --server-dir /opt/timetable/web/servers/production
 Restart=always
 RestartSec=5
 KillSignal=SIGTERM

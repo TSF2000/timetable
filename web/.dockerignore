@@ -3,6 +3,7 @@ node_modules
 **/node_modules
 dist
 **/dist
+.runtime
 *.tsbuildinfo
 .turbo
 .vite
@@ -17,6 +18,9 @@ servers/*/env
 servers/*/start.sh
 servers/*/start.ps1
 servers/*/start.cmd
+servers/*/update.sh
+servers/*/update.ps1
+servers/*/update.cmd
 
 # 运行时数据
 backups

@@ -10,6 +10,7 @@
  *
  * 用法：
  *   node scripts/deploy/init.mjs --server-dir servers/prod
+ *   node scripts/deploy/init.mjs --no-build --server-dir servers/prod
  *   node scripts/deploy/init.mjs --check --server-dir servers/prod
  *
  * --check 为无副作用预检：只校验环境、依赖、目录与脚本串联，
@@ -35,6 +36,7 @@ import {
 
 const argv = process.argv.slice(2);
 const checkOnly = argv.includes('--check');
+const noBuild = argv.includes('--no-build');
 const serverDir = resolveServerDir(argv);
 
 const problems = [];
@@ -64,10 +66,16 @@ function checkLayout() {
     ['scripts/deploy/common.mjs', join(WEB_ROOT, 'scripts', 'deploy', 'common.mjs')],
     ['scripts/deploy/init.mjs', join(WEB_ROOT, 'scripts', 'deploy', 'init.mjs')],
     ['scripts/deploy/run.mjs', join(WEB_ROOT, 'scripts', 'deploy', 'run.mjs')],
+    ['scripts/deploy/launch.mjs', join(WEB_ROOT, 'scripts', 'deploy', 'launch.mjs')],
+    ['scripts/deploy/update.mjs', join(WEB_ROOT, 'scripts', 'deploy', 'update.mjs')],
+    ['scripts/deploy/node-runtime.mjs', join(WEB_ROOT, 'scripts', 'deploy', 'node-runtime.mjs')],
     ['servers/_template/env.example', join(WEB_ROOT, 'servers', '_template', 'env.example')],
     ['servers/_template/start.sh', join(WEB_ROOT, 'servers', '_template', 'start.sh')],
     ['servers/_template/start.ps1', join(WEB_ROOT, 'servers', '_template', 'start.ps1')],
     ['servers/_template/start.cmd', join(WEB_ROOT, 'servers', '_template', 'start.cmd')],
+    ['servers/_template/update.sh', join(WEB_ROOT, 'servers', '_template', 'update.sh')],
+    ['servers/_template/update.ps1', join(WEB_ROOT, 'servers', '_template', 'update.ps1')],
+    ['servers/_template/update.cmd', join(WEB_ROOT, 'servers', '_template', 'update.cmd')],
     ['ecosystem.config.cjs', join(WEB_ROOT, 'ecosystem.config.cjs')],
     ['deploy/timetable-api.service', join(WEB_ROOT, 'deploy', 'timetable-api.service')],
     ['deploy/docker-compose.external-db.yml', join(WEB_ROOT, 'deploy', 'docker-compose.external-db.yml')],
@@ -165,7 +173,11 @@ async function main() {
       addNote('依赖未安装：正式执行时会运行 pnpm install --frozen-lockfile');
     }
 
-    addNote('正式执行顺序：安装依赖 -> prisma generate -> 构建前端 -> prisma migrate deploy -> 无管理员时 seed');
+    addNote(
+      `正式执行顺序：安装依赖 -> prisma generate -> ${
+        noBuild ? '跳过前端构建' : '构建前端'
+      } -> prisma migrate deploy -> 无管理员时 seed`,
+    );
     addNote('正式执行时还会检查数据库是否已有管理员；--check 不连接数据库');
 
     if (problems.length > 0) {
@@ -202,11 +214,15 @@ async function main() {
     env,
   });
 
-  log.step('构建前端');
-  await runCommand(pnpm.command, [...pnpm.prefix, '--filter', '@timetable/web', 'build'], {
-    cwd: WEB_ROOT,
-    env,
-  });
+  if (noBuild) {
+    log.info('--no-build：跳过前端构建');
+  } else {
+    log.step('构建前端');
+    await runCommand(pnpm.command, [...pnpm.prefix, '--filter', '@timetable/web', 'build'], {
+      cwd: WEB_ROOT,
+      env,
+    });
+  }
 
   log.step('应用数据库迁移');
   await runCommand(pnpm.command, [...pnpm.prefix, 'exec', 'prisma', 'migrate', 'deploy'], {

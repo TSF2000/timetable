@@ -6,11 +6,20 @@ apps/api/prisma/*.db
 apps/api/backups/
 .DS_Store
 
-# 每台服务器一份的本机配置与启动脚本（只保留 _template）
+# 项目内便携 Node 运行时与 corepack 缓存
+.runtime/
+
+# 每台服务器一份的本机配置与启动/发布脚本（只保留 _template）
 servers/*/env
 servers/*/start.sh
 servers/*/start.ps1
 servers/*/start.cmd
+servers/*/update.sh
+servers/*/update.ps1
+servers/*/update.cmd
 !servers/_template/start.sh
 !servers/_template/start.ps1
 !servers/_template/start.cmd
+!servers/_template/update.sh
+!servers/_template/update.ps1
+!servers/_template/update.cmd

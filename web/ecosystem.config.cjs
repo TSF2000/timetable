@@ -6,7 +6,7 @@
  *   Windows:      $env:TIMETABLE_SERVER='prod'; pm2 start ecosystem.config.cjs
  *
  * 配置来源与启动脚本一致：configs/default.env -> servers/<name>/env -> 进程环境变量。
- * cwd 固定指向 apps/api，API 自身托管 apps/web/dist。
+ * cwd 固定指向 apps/api；pm2 重启默认 SKIP_INIT=1，不拉代码、不构建，直接起服务。
  */
 const { existsSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
@@ -51,16 +51,16 @@ module.exports = {
   apps: [
     {
       name: 'timetable-api',
-      // cwd 指向 apps/api；由 run.mjs 在该目录下启动 pnpm start
+      // cwd 指向 apps/api；由 launch.mjs 加载配置后在该目录下启动 pnpm start
       cwd: join(root, 'apps', 'api'),
-      script: join(root, 'scripts', 'deploy', 'run.mjs'),
+      script: join(root, 'scripts', 'deploy', 'launch.mjs'),
       args: ['--server-dir', serverDir],
       interpreter: 'node',
       exec_mode: 'fork',
       autorestart: true,
       max_memory_restart: '512M',
       time: true,
-      env: mergedEnv,
+      env: { ...mergedEnv, SKIP_INIT: process.env.SKIP_INIT || '1' },
     },
   ],
 };

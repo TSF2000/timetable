@@ -121,11 +121,15 @@ export function validateEnv(env) {
   return { ok: errors.length === 0, errors, warnings };
 }
 
+/** 判断 Node 版本是否满足 >=20.19 或 >=22.12。 */
+export function isSupportedNodeVersion(version) {
+  const [major, minor] = String(version).replace(/^v/, '').split('.').map(Number);
+  return major > 22 || (major === 22 && minor >= 12) || (major === 20 && minor >= 19);
+}
+
 /** Node 版本要求：>=20.19 或 >=22.12。 */
 export function checkNodeVersion(version = process.versions.node) {
-  const [major, minor] = String(version).split('.').map(Number);
-  const ok = major > 22 || (major === 22 && minor >= 12) || (major === 20 && minor >= 19);
-  if (!ok) {
+  if (!isSupportedNodeVersion(version)) {
     throw new Error(
       `Node.js 版本过低（当前 ${version}），需要 >=20.19 或 >=22.12，推荐 Node 22 LTS。升级后重试。`,
     );
@@ -176,14 +180,18 @@ function formatCommand(command, args) {
 }
 
 /** 执行命令并等待结束，输出直接透传到当前终端。 */
-export function runCommand(command, args, { cwd, env = process.env } = {}) {
+export function runCommand(
+  command,
+  args,
+  { cwd, env = process.env, shell = process.platform === 'win32' } = {},
+) {
   return new Promise((resolvePromise, reject) => {
     log.info(`$ ${formatCommand(command, args)}`);
     const child = spawn(command, args, {
       cwd,
       env,
       stdio: 'inherit',
-      shell: process.platform === 'win32',
+      shell,
     });
     child.on('error', reject);
     child.on('close', (code, signal) => {

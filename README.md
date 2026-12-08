@@ -78,27 +78,55 @@ DYLD_LIBRARY_PATH=/opt/homebrew/Cellar/abseil/20260107.1/lib \
 
 ### 部署到服务器（配置分层）
 
-任何服务器拉下代码后，只需填写 `servers/<name>/env` 里的少量本机配置，然后一条命令启动。
-Linux 与 Windows 使用同一套 Node 脚本，行为一致。
+任何服务器拉下代码后，只需填写 `servers/<name>/env` 里的少量本机配置。
+`servers/<name>/start.*` 与 `update.*` 只是薄壳，真正的加载配置、初始化、发布、启动逻辑都在
+`scripts/deploy/`；以后流程变化只改稳定层，各服务器的入口脚本不用动。
 
 #### 目录约定
 
 | 路径 | 是否入库 | 说明 |
 |---|---|---|
 | `configs/default.env` | 是 | 所有服务器一致的默认值（端口、时区、备份目录等） |
-| `servers/_template/` | 是 | 模板：`env.example`、`start.sh`、`start.ps1`、`start.cmd` |
+| `servers/_template/` | 是 | 模板：`env.example`、`start.*`、`update.*` |
 | `servers/<name>/env` | 否 | 每台服务器一份，写数据库、域名、密钥 |
-| `servers/<name>/start.*` | 否 | 从模板复制，按需修改 |
-| `scripts/deploy/` | 是 | `init.mjs`、`run.mjs`、`common.mjs` |
+| `servers/<name>/start.*` | 否 | 启动入口（薄壳） |
+| `servers/<name>/update.*` | 否 | 发布入口（薄壳） |
+| `scripts/deploy/` | 是 | `launch.mjs`、`update.mjs`、`node-runtime.mjs`、`init.mjs`、`run.mjs`、`common.mjs` |
+| `.runtime/` | 否 | 自动准备的便携 Node 与 corepack 缓存 |
 
 配置优先级：`configs/default.env` < `servers/<name>/env` < 进程环境变量。
 
+### 首次部署
+
 #### 1. 准备
 
-- Node.js **>=20.19 或 >=22.12**（推荐 22 LTS）
-- pnpm（`corepack enable` 或 `npm i -g pnpm`）
+- git（update 发布时拉代码）
 - MySQL 8.0，已创建数据库与账号
+- Node.js **>=20.19 或 >=22.12**（默认 `check` 模式要求系统已安装，或预先放好 `.runtime/node`）
 - 可选：pm2 或 systemd
+
+Node 运行时策略由 `NODE_MODE` 控制，默认 `check`：
+
+| NODE_MODE | 行为 |
+|---|---|
+| `check`（默认） | 检测 `.runtime/node` 或系统 Node；满足继续；不满足打印官方安装方式并非零退出，不下载 |
+| `auto` | 满足就复用；不满足时下载 Node 22.12.0 到 `web/.runtime/node/`（SHA256 校验，官方源失败回退 npmmirror） |
+| `system` | 忽略 `.runtime`，只接受系统 Node；不满足直接报错 |
+
+想一键自动准备（例如国内服务器），在 `servers/prod/env` 写：
+
+```bash
+NODE_MODE=auto
+NODE_DOWNLOAD_MIRROR=https://npmmirror.com/mirrors/node/
+```
+
+`NODE_MODE=check` 不满足时的安装方式：
+
+- Windows：`https://nodejs.org/dist/v22.12.0/node-v22.12.0-x64.msi`
+- Ubuntu/Debian：NodeSource `https://github.com/nodesource/distributions`，或 nvm
+- macOS：`https://nodejs.org/dist/v22.12.0/node-v22.12.0.pkg`
+
+pnpm 由 Node 自带 corepack 激活（`COREPACK_HOME` 在 `web/.runtime/corepack`），不污染全局。
 
 #### 2. 创建本机配置
 
@@ -122,72 +150,135 @@ Copy-Item servers\prod\env.example servers\prod\env
 |---|---|
 | `DATABASE_URL` | MySQL 连接串，如 `mysql://user:pass@127.0.0.1:3306/timetable` |
 | `APP_ORIGIN` | 浏览器访问地址（含协议），如 `https://timetable.example.com` |
-| `SESSION_SECRET` | 可留空，首次启动会自动生成并写回本文件 |
+| `SESSION_SECRET` | 可留空，首次发布/启动会自动生成并写回本文件 |
 
 其余默认值见 `configs/default.env`，需要时在 `servers/prod/env` 覆盖（如 `PORT`、`COOKIE_SECURE`、`BACKUP_DIR`）。
 
-#### 3. 启动
+#### 3. 发布并初始化
 
-脚本会先执行 init（依赖缺失时安装、`prisma generate`、构建前端、`prisma migrate deploy`、无管理员时执行种子），
-再启动 API。API 自身托管 `apps/web/dist`，只暴露 **3000** 端口。
+首次部署使用 **update** 入口：`git pull --ff-only` → 安装依赖 → `prisma generate` → 构建前端 →
+`prisma migrate deploy` → 无管理员时执行种子。
 
 Linux / macOS：
+
+```bash
+cd web
+bash servers/prod/update.sh
+```
+
+Windows（也可以双击 `servers\prod\update.cmd`）：
+
+```powershell
+cd web
+powershell -ExecutionPolicy Bypass -File servers\prod\update.ps1
+```
+
+> 工作区有未提交改动或无法快进时，发布脚本会直接中止并说明原因，不会执行 `force`。
+
+#### 4. 启动并验证
 
 ```bash
 bash servers/prod/start.sh
 ```
 
-Windows（双击 `servers\prod\start.cmd` 也可以）：
+Windows：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File servers\prod\start.ps1
+# 也可以双击 servers\prod\start.cmd
 ```
 
-跳过初始化（例如已经部署过、只想重启）：
+`start` 不拉代码、默认不构建，适合日常重启；它会在缺少依赖/未迁移时做轻量初始化。
+设置 `SKIP_INIT=1` 时跳过初始化，直接启动服务（适合 pm2/systemd 重启）。
+API 自身托管 `apps/web/dist`，只暴露 **3000** 端口。
+
+前台启动后先验证健康检查：
 
 ```bash
-SKIP_INIT=1 bash servers/prod/start.sh
+curl -fsS http://127.0.0.1:3000/api/health
+# {"ok":true,"time":...}
 ```
 
-Windows PowerShell：`$env:SKIP_INIT='1'; .\servers\prod\start.ps1`。
+确认成功后按 `Ctrl+C` 停止前台进程，再交给 pm2 或 systemd，避免 3000 端口被同时占用。
 
-#### 4. 无副作用预检
+#### 5. 首次登录（Kozume，强制改密）
 
-首次正式启动前，可以先校验环境、依赖、目录与脚本串联（不会装依赖、不会连数据库、不会启动服务）：
+首次初始化在没有管理员时会创建种子账号。建议在首次初始化**之前**就在 `servers/prod/env` 里明确设置：
+
+```bash
+SEED_USERNAME=Kozume
+SEED_EMAIL=kozume@midocean.com
+SEED_PASSWORD="请替换为强密码"
+```
+
+`configs/default.env` 里的种子默认值只用于本地演示，部署时请用上面的值覆盖。
+
+- 登录名：`Kozume`（写入数据库时会转成小写 `kozume`），邮箱：`kozume@midocean.com`
+- 初始密码：上面配置的 `SEED_PASSWORD`（不能为空）
+- 账号创建时带 `mustChangePassword=true`。首次登录后会被强制跳转到 `/change-password`；
+  改密完成前，除查看自身信息、修改密码、退出登录外的接口都会被拒绝
+- seed 是幂等的：同名账号已存在时跳过，**不会重置密码**
+- 完成改密后，该账号即为管理员
+
+#### 6. 无副作用预检
 
 ```bash
 node scripts/deploy/init.mjs --check --server-dir servers/prod
+bash servers/prod/update.sh --check
 ```
 
-#### 5. pm2
+第一条校验环境、依赖、目录与脚本串联；第二条是发布预检（只检查配置与 Git 状态，不会 pull）。
+
+Windows：
+
+```powershell
+node scripts\deploy\init.mjs --check --server-dir servers\prod
+powershell -ExecutionPolicy Bypass -File servers\prod\update.ps1 --check
+```
+
+#### 7. 交给 pm2 / systemd 常驻
+
+> pm2 与 systemd 二选一。切换前先停掉第 4 步的前台进程。
+
+pm2：
 
 ```bash
 cd web
 TIMETABLE_SERVER=prod pm2 start ecosystem.config.cjs
 pm2 save
-pm2 startup
+pm2 startup   # 按提示执行它输出的 sudo 命令，开机自启
 ```
 
 Windows PowerShell：
 
 ```powershell
+cd web
 $env:TIMETABLE_SERVER='prod'; pm2 start ecosystem.config.cjs
+pm2 save
 ```
 
-`ecosystem.config.cjs` 会读取 `configs/default.env` 与 `servers/<name>/env`，`cwd` 固定为 `apps/api`。
+`ecosystem.config.cjs` 的 `cwd` 指向 `apps/api`，通过 `launch.mjs` 启动，并设置 `SKIP_INIT=1`。
+常用命令：`pm2 status`、`pm2 logs timetable-api --lines 200`、`pm2 restart timetable-api`。
 
-#### 6. systemd
+systemd：
 
 ```bash
 sudo cp deploy/timetable-api.service /etc/systemd/system/timetable-api.service
-sudo vim /etc/systemd/system/timetable-api.service   # 改 User、WorkingDirectory、--server-dir
+sudo vim /etc/systemd/system/timetable-api.service   # 改 User/Group、WorkingDirectory、--server-dir
 sudo systemctl daemon-reload
 sudo systemctl enable --now timetable-api
 ```
 
-常驻服务使用 `SKIP_INIT=1` 只执行 run；首次部署请先手动跑一次 `start.sh` 完成 init。
+需要改的路径与用户：
 
-#### 7. Docker（复用宿主机已有 MySQL）
+- `User` / `Group`：改成实际运行服务的系统用户
+- `WorkingDirectory`：改成实际的 `web` 目录
+- `ExecStart` 里的 `--server-dir`：改成实际的 `servers/prod` 路径
+
+常用命令：`systemctl status timetable-api`、`journalctl -u timetable-api -f`。
+只有修改 unit 文件才需要 `daemon-reload`；只改 `servers/prod/env` 时重启服务即可。
+
+#### 8. Docker（可选，复用宿主机已有 MySQL）
 
 ```bash
 cp deploy/.env.example deploy/.env
@@ -197,6 +288,156 @@ docker compose -f deploy/docker-compose.external-db.yml up -d --build
 
 不启动 db 服务，连接宿主机 MySQL：Linux 用 `host-gateway`，Windows/macOS 用 Docker Desktop 内置的
 `host.docker.internal`。宿主机 MySQL 需允许 Docker 网段连接，示例见该 compose 文件顶部注释。
+
+### 日常更新
+
+1. 发布（拉代码 + 构建 + 迁移）：
+
+   ```bash
+   bash servers/prod/update.sh
+   ```
+
+   Windows：
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File servers\prod\update.ps1
+   # 也可以双击 servers\prod\update.cmd
+   ```
+
+   `update` 会执行 `git pull --ff-only`、安装依赖、`prisma generate`、构建前端、迁移和种子，
+   但**不会自动重启服务**。工作区有未提交改动或无法快进时会中止，不会 force。
+
+2. 重启（发布完成后按部署方式选一条）：
+
+   - pm2：`pm2 restart timetable-api`
+   - systemd：`sudo systemctl restart timetable-api`
+   - 前台：`SKIP_INIT=1 bash servers/prod/start.sh`
+   - Windows pm2：`$env:TIMETABLE_SERVER='prod'; pm2 restart ecosystem.config.cjs --update-env`
+
+   **发布用 update，重启用 start / pm2 restart / systemctl restart**。重启入口不会拉代码，也不会构建。
+
+### 运维操作（首次启动之后）
+
+#### 查看状态
+
+```bash
+pm2 status                                   # pm2
+sudo systemctl status timetable-api          # systemd
+curl -fsS http://127.0.0.1:3000/api/health   # 健康检查
+ss -lntp | grep :3000                        # 确认 3000 监听
+```
+
+Windows 查看端口：`Get-NetTCPConnection -LocalPort 3000`。
+
+#### 查看日志
+
+```bash
+pm2 logs timetable-api --lines 200           # pm2
+sudo journalctl -u timetable-api -f          # systemd 实时日志
+sudo journalctl -u timetable-api --since "1 hour ago"
+```
+
+前台运行时日志直接输出到终端；pm2 日志文件默认在 `~/.pm2/logs/`。
+
+#### 修改 env 后重启
+
+编辑 `servers/prod/env`（该文件不入库，不要提交），然后按部署方式重启：
+
+```bash
+# pm2：重新读取 ecosystem 里的 env 文件
+TIMETABLE_SERVER=prod pm2 restart ecosystem.config.cjs --update-env
+
+# systemd：launch.mjs 每次启动都会重新读取 servers/prod/env
+sudo systemctl restart timetable-api
+
+# 前台
+SKIP_INIT=1 bash servers/prod/start.sh
+```
+
+Windows：
+
+```powershell
+$env:TIMETABLE_SERVER='prod'; pm2 restart ecosystem.config.cjs --update-env
+```
+
+改 `PORT` 后同步调整反向代理/防火墙；改 `BACKUP_DIR` 后确认目录存在且服务用户可写。
+
+#### 回滚到上一个版本
+
+1. 确认没有需要保留的未提交改动（`servers/prod/env` 等 gitignore 文件不受影响）：
+
+   ```bash
+   cd web
+   git status --short
+   git log --oneline -5
+   ```
+
+2. 回到上一个提交（只改本机，**不要 force push**）：
+
+   ```bash
+   git reset --hard <上一个提交的 SHA>
+   ```
+
+3. 重新构建 / 迁移 / 重启：
+
+   ```bash
+   node scripts/deploy/init.mjs --server-dir servers/prod
+   # 若系统 Node 不满足、依赖 NODE_MODE=auto 的便携运行时：
+   # .runtime/node/bin/node scripts/deploy/init.mjs --server-dir servers/prod
+   # 然后 pm2 restart timetable-api 或 sudo systemctl restart timetable-api
+   ```
+
+注意：
+
+- `init.mjs` 会重新安装依赖、生成 Prisma 客户端、构建前端并执行 `prisma migrate deploy`
+- 代码回滚**不会自动回滚数据库迁移**；如果回滚跨过迁移，先做数据库备份并评估手动回滚
+- `git reset --hard` 后下一次 `update.sh` 仍会拉回远端最新；想长期停留在旧版，请使用分支或 tag
+- 如果错误提交已经推送且需要对外回滚，优先用 `git revert <commit>` 生成新提交，再正常走 `update`，不要 force push
+
+#### 备份与 `BACKUP_DIR`
+
+`BACKUP_DIR` 默认是 `./backups`，相对 API 的工作目录 `apps/api`，即 `web/apps/api/backups/`。
+它存放的是**导入前快照**（`pre-import-<userId>-<timestamp>.json`），不是完整数据库备份；
+生产环境建议改成绝对路径（如 `/var/backups/timetable`），并确保服务用户可写、定期清理/转存。
+
+应用内也提供按用户的 JSON 导出/导入（`/api/backup/export`、`/api/backup/import`），导入前会自动写入上述快照。
+
+数据库本身的备份使用 `mysqldump`（Linux/macOS）：
+
+```bash
+mysqldump --single-transaction --quick --routines --triggers \
+  -h 127.0.0.1 -u timetable -p timetable \
+  | gzip > /var/backups/timetable-$(date +%F-%H%M).sql.gz
+```
+
+恢复：
+
+```bash
+gunzip -c /var/backups/timetable-YYYY-MM-DD-HHMM.sql.gz \
+  | mysql -h 127.0.0.1 -u timetable -p timetable
+```
+
+Windows PowerShell：
+
+```powershell
+mysqldump --single-transaction --quick --routines --triggers `
+  -h 127.0.0.1 -u timetable -p timetable > timetable-backup.sql
+```
+
+建议用 cron / 计划任务每天备份并保留最近 14 天。
+
+#### Windows 入口对照
+
+| 操作 | Windows |
+|---|---|
+| 启动 | `powershell -ExecutionPolicy Bypass -File servers\prod\start.ps1` 或双击 `start.cmd` |
+| 发布 | `powershell -ExecutionPolicy Bypass -File servers\prod\update.ps1` 或双击 `update.cmd` |
+| 预检 | `node scripts\deploy\init.mjs --check --server-dir servers\prod` / `update.ps1 --check` |
+| pm2 常驻 | `$env:TIMETABLE_SERVER='prod'; pm2 start ecosystem.config.cjs` |
+| pm2 重启（含改 env） | `$env:TIMETABLE_SERVER='prod'; pm2 restart ecosystem.config.cjs --update-env` |
+| 日志 / 状态 | `pm2 logs timetable-api --lines 200` / `pm2 status` |
+| 回滚 | git 命令同上；`node scripts\deploy\init.mjs --server-dir servers\prod` |
+| 数据库备份 | `mysqldump ... > timetable-backup.sql` |
 
 ### Docker 部署（内置 MySQL）
 
