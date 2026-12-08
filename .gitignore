@@ -48,5 +48,8 @@ xcuserdata/
 .trae/
 .screenshots/
 
+# 服务器生产配置不入库（仅保留 servers/_template 示例）
+web/servers/prod/
+
 # 根目录演示截图，不纳入版本库
 /运行截图.png

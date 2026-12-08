@@ -19,6 +19,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   WEB_ROOT,
+  WEB_APP_DIR,
   log,
   resolveServerDir,
   loadEnv,
@@ -73,6 +74,8 @@ try {
 runtime.env.SESSION_SECRET = env.SESSION_SECRET;
 
 const skipInit = String(env.SKIP_INIT ?? '').trim() === '1';
+const webDistPath = join(WEB_APP_DIR, 'dist');
+const needsBuild = !existsSync(webDistPath);
 const initPath = join(WEB_ROOT, 'scripts', 'deploy', 'init.mjs');
 const runPath = join(WEB_ROOT, 'scripts', 'deploy', 'run.mjs');
 
@@ -101,7 +104,9 @@ if (checkOnly) {
   log.info(
     skipInit
       ? '启动计划：SKIP_INIT=1，直接运行 run'
-      : '启动计划：先执行轻量 init（不构建前端），再运行 run',
+      : needsBuild
+        ? '启动计划：未找到前端构建产物，先执行 init（自动构建前端），再运行 run'
+        : '启动计划：先执行轻量 init（前端已构建，跳过构建），再运行 run',
   );
   log.step('启动预检通过');
   process.exit(0);
@@ -109,13 +114,25 @@ if (checkOnly) {
 
 if (skipInit) {
   log.info('SKIP_INIT=1，跳过初始化，直接启动服务');
+  if (needsBuild) {
+    log.warn(
+      `未找到前端构建产物（${webDistPath}），根路径可能返回 404；` +
+        '如需自动构建请去掉 SKIP_INIT，或先执行 update 入口',
+    );
+  }
 } else {
-  log.step('执行轻量初始化（不构建前端；发布构建请使用 update 入口）');
-  await runCommand(
-    runtime.nodePath,
-    [initPath, '--no-build', '--server-dir', serverDir],
-    { cwd: WEB_ROOT, env: runtime.env, shell: false },
+  log.step(
+    needsBuild
+      ? '未找到前端构建产物，执行初始化并自动构建前端'
+      : '执行轻量初始化（前端已构建，跳过构建）',
   );
+  const initArgs = [initPath, '--server-dir', serverDir];
+  if (!needsBuild) initArgs.push('--no-build');
+  await runCommand(runtime.nodePath, initArgs, {
+    cwd: WEB_ROOT,
+    env: runtime.env,
+    shell: false,
+  });
 }
 
 log.step('启动服务');

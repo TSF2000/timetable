@@ -285,11 +285,19 @@ function buildRuntimeEnv(nodePath, env) {
 function findCorepack(nodePath) {
   const js = join(dirname(nodePath), 'node_modules', 'corepack', 'dist', 'corepack.js');
   if (existsSync(js)) return { command: nodePath, prefix: [js], shell: false };
-  return {
-    command: process.platform === 'win32' ? 'corepack.cmd' : 'corepack',
-    prefix: [],
-    shell: process.platform === 'win32',
-  };
+
+  // Node.js 25+ 已不再内置 corepack，回退前先确认可执行文件真实存在
+  const command = process.platform === 'win32' ? 'corepack.cmd' : 'corepack';
+  const shell = process.platform === 'win32';
+  const probe = spawnSync(command, ['--version'], { shell, encoding: 'utf8' });
+  if (probe.status === 0) return { command, prefix: [], shell };
+  return null;
+}
+
+function hasSystemPnpm(env) {
+  const shell = process.platform === 'win32';
+  const probe = spawnSync('pnpm', ['--version'], { shell, encoding: 'utf8', env });
+  return probe.status === 0;
 }
 
 async function activatePnpm({ nodePath, pnpmVersion, env }) {
@@ -297,6 +305,18 @@ async function activatePnpm({ nodePath, pnpmVersion, env }) {
   mkdirSync(RUNTIME_COREPACK_HOME, { recursive: true });
   const runtimeEnv = buildRuntimeEnv(nodePath, env);
   const corepack = findCorepack(nodePath);
+
+  if (!corepack) {
+    // 没有 corepack 时，若系统已装 pnpm 则直接复用，避免 Node 25+ 启动中断
+    if (hasSystemPnpm(runtimeEnv)) {
+      log.warn(`未检测到 corepack，改用系统已安装的 pnpm（Node.js 25+ 不再内置 corepack）`);
+      return runtimeEnv;
+    }
+    throw new Error(
+      `未检测到 corepack 或 pnpm。Node.js 25+ 已不再内置 corepack，` +
+        `请先执行 npm i -g corepack（推荐），或 npm i -g pnpm@${pnpmVersion} 后重试。`,
+    );
+  }
 
   try {
     await runCommand(
